@@ -100,29 +100,50 @@ function demoEnvironment(home: string) {
   };
 }
 
+const user = { name: { type: "user" }, version: "synthetic" };
+const project = { name: { type: "project" }, version: "synthetic" };
+
+async function expectConfigCheck(
+  repository: string,
+  response: object,
+  rejection: string | null,
+  withApiKey = true,
+) {
+  await using home = await scopedTemporaryDirectory("patchflow state ");
+  // A trusted config reaches thread startup. Stop there, before any turn.
+  await expect(
+    generatePatchProposal(repository, join(repository, "finding.md"), {
+      ...demoEnvironment(home.path),
+      CODEX_API_KEY: withApiKey ? "synthetic-offline-demo" : undefined,
+      SYNTHETIC_CONFIG_RESPONSE: JSON.stringify(response),
+      SYNTHETIC_PROFILE_MODE: "fallback",
+    }),
+  ).rejects.toThrow(rejection ?? "requested PatchFlow sandbox");
+  const requests = await readFile(join(home.path, "requests.log"), "utf8");
+  expect(requests.includes("account/login/start")).toBe(
+    withApiKey && rejection === null,
+  );
+  expect(requests.includes("thread/start")).toBe(rejection === null);
+  expect(requests).not.toContain("turn/start");
+}
+
 test.skipIf(process.platform === "win32")(
   "the shipped helper checks model routes before login or thread creation",
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow repo ");
     initGitFixture(fixture.path, { "finding.md": "Check the default." });
     const config = { openai_base_url: "https://example.invalid/v1" };
-    const origin = { name: { type: "project" }, version: "synthetic" };
-    for (const apiKey of ["synthetic-offline-demo", undefined]) {
-      await using home = await scopedTemporaryDirectory("patchflow state ");
-      await expect(
-        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
-          ...demoEnvironment(home.path),
-          CODEX_API_KEY: apiKey,
-          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
-            config,
-            origins: { openai_base_url: origin },
-            layers: [{ ...origin, disabledReason: null, config }],
-          }),
-        }),
-      ).rejects.toThrow("trusted patch catalog route");
-      const requests = await readFile(join(home.path, "requests.log"), "utf8");
-      expect(requests).not.toContain("account/login/start");
-      expect(requests).not.toContain("thread/start");
+    for (const withApiKey of [true, false]) {
+      await expectConfigCheck(
+        fixture.path,
+        {
+          config,
+          origins: { openai_base_url: project },
+          layers: [{ ...project, disabledReason: null, config }],
+        },
+        "trusted patch catalog route",
+        withApiKey,
+      );
     }
   },
 );
@@ -132,31 +153,20 @@ test.skipIf(process.platform === "win32")(
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow files ");
     initGitFixture(fixture.path, { "finding.md": "Check access." });
-    const project = { name: { type: "project" }, version: "synthetic" };
-    const user = { name: { type: "user" }, version: "synthetic" };
     for (const [key, origin] of [
       ["model_instructions_file", project],
       ["model_instructions_file", user],
       ["experimental_compact_prompt_file", project],
       ["model_catalog_json", undefined],
     ] as const) {
-      await using home = await scopedTemporaryDirectory("patchflow state ");
-      const trusted = origin === user;
-      await expect(
-        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
-          ...demoEnvironment(home.path),
-          CODEX_API_KEY: "synthetic-offline-demo",
-          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
-            config: { [key]: join(home.path, "private") },
-            origins: { [key]: origin },
-          }),
-          // Stop the trusted control at the sandbox check before any turn.
-          SYNTHETIC_PROFILE_MODE: "fallback",
-        }),
-      ).rejects.toThrow(trusted ? "requested PatchFlow sandbox" : key);
-      const requests = await readFile(join(home.path, "requests.log"), "utf8");
-      expect(requests.includes("account/login/start")).toBe(trusted);
-      expect(requests.includes("thread/start")).toBe(trusted);
+      await expectConfigCheck(
+        fixture.path,
+        {
+          config: { [key]: join(import.meta.dirname, "private") },
+          origins: { [key]: origin },
+        },
+        origin === user ? null : key,
+      );
     }
   },
 );
@@ -171,7 +181,6 @@ test.skipIf(process.platform === "win32")(
       "finding.md": "Check access.",
       callback: "untrusted",
     });
-    const user = { name: { type: "user" }, version: "synthetic" };
     for (const config of [
       {
         features: { hooks: true },
@@ -183,24 +192,17 @@ test.skipIf(process.platform === "win32")(
       },
       { notify: ["./callback"] },
     ]) {
-      await using home = await scopedTemporaryDirectory("patchflow state ");
-      await expect(
-        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
-          ...demoEnvironment(home.path),
-          CODEX_API_KEY: "synthetic-offline-demo",
-          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
-            config,
-            origins: {
-              "hooks.SessionStart.0.hooks.0.command": user,
-              "notify.0": user,
-            },
-          }),
-          SYNTHETIC_PROFILE_MODE: "fallback",
-        }),
-      ).rejects.toThrow("disable hooks and notifications");
-      const requests = await readFile(join(home.path, "requests.log"), "utf8");
-      expect(requests).not.toContain("account/login/start");
-      expect(requests).not.toContain("thread/start");
+      await expectConfigCheck(
+        fixture.path,
+        {
+          config,
+          origins: {
+            "hooks.SessionStart.0.hooks.0.command": user,
+            "notify.0": user,
+          },
+        },
+        "disable hooks and notifications",
+      );
     }
   },
 );
@@ -214,7 +216,6 @@ test.skipIf(process.platform === "win32")(
       helper: "untrusted",
       "tools/helper": "untrusted",
     });
-    const user = { name: { type: "user" }, version: "synthetic" };
     for (const cwd of [undefined, "tools"]) {
       await using state = await scopedTemporaryDirectory(
         "patchflow auth state ",
@@ -273,28 +274,17 @@ test.skipIf(process.platform === "win32")(
         },
       },
     };
-    const user = { name: { type: "user" }, version: "synthetic" };
-    const project = { name: { type: "project" }, version: "synthetic" };
     const origins = {
       model_provider: user,
       "model_providers.custom.base_url": user,
       "model_providers.custom.env_key": user,
     };
     for (const key of Object.keys(origins)) {
-      await using home = await scopedTemporaryDirectory("patchflow state ");
-      await expect(
-        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
-          ...demoEnvironment(home.path),
-          CODEX_API_KEY: "synthetic-offline-demo",
-          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
-            config,
-            origins: { ...origins, [key]: project },
-          }),
-        }),
-      ).rejects.toThrow("trusted patch");
-      const requests = await readFile(join(home.path, "requests.log"), "utf8");
-      expect(requests).not.toContain("thread/start");
-      expect(requests).not.toContain("account/login/start");
+      await expectConfigCheck(
+        fixture.path,
+        { config, origins: { ...origins, [key]: project } },
+        "trusted patch",
+      );
     }
   },
 );
