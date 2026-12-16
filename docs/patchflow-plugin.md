@@ -15,6 +15,9 @@ runs locally and works without `cs`. A typical run uses nine model turns.
 Configure custom model providers and endpoints in your user settings.
 PatchFlow rejects repository overrides to the selected provider before signing
 in or starting a thread.
+PatchFlow runs repository commands without network access and limits shell
+environment inheritance to Codex's core variables. It stops if Codex cannot
+enforce the requested sandbox.
 
 ## Build the local marketplace
 

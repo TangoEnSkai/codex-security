@@ -167,6 +167,48 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "PatchFlow stops before running commands if Codex returns a weaker sandbox",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow sandbox ");
+    initGitFixture(fixture.path, { "finding.md": "Check access." });
+    for (const response of [
+      {
+        SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+          config: {
+            shell_environment_policy: {
+              inherit: "all",
+              ignore_default_excludes: true,
+            },
+          },
+        }),
+      },
+      {
+        SYNTHETIC_SANDBOX_RESPONSE: JSON.stringify({
+          networkAccess: true,
+        }),
+      },
+      {
+        SYNTHETIC_SANDBOX_RESPONSE: JSON.stringify({
+          writableRoots: [fixture.path],
+        }),
+      },
+    ]) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      await expect(
+        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
+          ...demoEnvironment(home.path),
+          CODEX_API_KEY: "synthetic-offline-demo",
+          ...response,
+        }),
+      ).rejects.toThrow("PatchFlow sandbox");
+      const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      expect(requests).not.toContain("command/exec");
+      expect(requests).not.toContain("turn/start");
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "the shipped helper proposes only an accepted diff and preserves local edits",
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow repo ");

@@ -9,12 +9,20 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 assert.equal(process.argv[2], "app-server");
+for (const flag of [
+  "sandbox_workspace_write.network_access=false",
+  'shell_environment_policy.inherit="core"',
+  "shell_environment_policy.ignore_default_excludes=false",
+  "allow_login_shell=false",
+])
+  assert.ok(process.argv.includes(flag), "Missing PatchFlow setting " + flag);
 const home = process.env.PATCHFLOW_DEMO;
 const configResponse = process.env.SYNTHETIC_CONFIG_RESPONSE;
+const sandboxResponse = process.env.SYNTHETIC_SANDBOX_RESPONSE;
 const threadId = "demo-" + process.pid;
 const turnId = "turn-1";
 const send = (event) => console.log(JSON.stringify(event));
@@ -123,7 +131,8 @@ function answer({ outputSchema, input }) {
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
-  if (configResponse) appendFileSync(join(home, "requests.log"), method + "\n");
+  if (configResponse || sandboxResponse)
+    appendFileSync(join(home, "requests.log"), method + "\n");
   if (method === "initialized") continue;
   if (method === "thread/start") thread = params;
   const replies = {
@@ -131,7 +140,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     "account/login/start": { type: "apiKey" },
     "config/read": configResponse
       ? JSON.parse(configResponse)
-      : { config: { model: "fixture" }, layers: [] },
+      : {
+          config: {
+            model: "fixture",
+            shell_environment_policy: {
+              inherit: "core",
+              ignore_default_excludes: false,
+              experimental_use_profile: false,
+            },
+            allow_login_shell: false,
+          },
+          layers: [],
+        },
     "experimentalFeature/list": {
       data: [{ name: "cli_daybreak", enabled: false }],
     },
@@ -139,9 +159,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     "model/list": { data: [{ model: "fixture", availableAccessPrograms: {} }] },
     "thread/start": {
       thread: { id: threadId, ephemeral: true },
+      approvalPolicy: "never",
       sandbox: {
-        type:
-          thread?.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly",
+        ...(thread?.sandbox === "workspace-write"
+          ? {
+              type: "workspaceWrite",
+              networkAccess: false,
+              writableRoots: [dirname(process.cwd())],
+              excludeTmpdirEnvVar: true,
+              excludeSlashTmp: true,
+            }
+          : { type: "readOnly", networkAccess: false }),
+        ...(sandboxResponse && JSON.parse(sandboxResponse)),
       },
       model: "fixture",
       modelProvider: "openai",

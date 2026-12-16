@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, isAbsolute, relative } from "node:path";
 import { withPreflightClient } from "../deep-scan/permission-profile-preflight.js";
 import {
   appServerCyberAccessProgram,
@@ -15,7 +15,33 @@ export function patchTurn(
   return async ({ directory, signal, role, prompt, outputSchema, onEvent }) => {
     const solver = role === "solver";
     const apiKey = env["CODEX_API_KEY"];
-    const args = ["app-server", "--disable", "plugins"];
+    // Even a previously trusted checkout cannot choose the sandbox or pass
+    // the app server's credentials to repository commands.
+    const project =
+      process.platform === "win32"
+        ? directory.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+        : directory;
+    const args = [
+      "app-server",
+      "--disable",
+      "plugins",
+      "--disable",
+      "shell_snapshot",
+      "--config",
+      "project_root_markers=[]",
+      "--config",
+      `projects={${JSON.stringify(project)}={trust_level="untrusted"}}`,
+      "--config",
+      "allow_login_shell=false",
+      "--config",
+      'shell_environment_policy.inherit="core"',
+      "--config",
+      "shell_environment_policy.ignore_default_excludes=false",
+      "--config",
+      "shell_environment_policy.experimental_use_profile=false",
+      "--config",
+      "sandbox_workspace_write.network_access=false",
+    ];
     if (apiKey) args.push("--config", 'cli_auth_credentials_store="ephemeral"');
     if (solver) {
       // Include the solver's sibling PR description, never the source checkout.
@@ -52,6 +78,16 @@ export function patchTurn(
           throw new Error(
             "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
           );
+        const shell = asRecord(settings.shell_environment_policy);
+        if (
+          shell?.inherit !== "core" ||
+          shell.ignore_default_excludes !== false ||
+          shell.experimental_use_profile !== false ||
+          settings.allow_login_shell !== false
+        )
+          throw new Error(
+            "Codex did not isolate the PatchFlow sandbox environment.",
+          );
         if (apiKey && (settings.model_provider ?? "openai") === "openai")
           await request("account/login/start", { type: "apiKey", apiKey });
         // A repository cannot add integrations or request approvals for a repair.
@@ -79,7 +115,20 @@ export function patchTurn(
         )
           throw new Error("Codex did not start an ephemeral PatchFlow thread.");
         const sandbox = asRecord(started.sandbox);
-        if (sandbox?.type !== (solver ? "workspaceWrite" : "readOnly"))
+        const roots = sandbox?.writableRoots;
+        if (
+          started.approvalPolicy !== "never" ||
+          sandbox?.type !== (solver ? "workspaceWrite" : "readOnly") ||
+          sandbox.networkAccess !== false ||
+          (solver &&
+            (sandbox.excludeSlashTmp !== true ||
+              sandbox.excludeTmpdirEnvVar !== true ||
+              !Array.isArray(roots) ||
+              roots.length !== 1 ||
+              typeof roots[0] !== "string" ||
+              !isAbsolute(roots[0]) ||
+              relative(dirname(directory), roots[0]) !== ""))
+        )
           throw new Error(
             "Codex did not select the requested PatchFlow sandbox.",
           );
