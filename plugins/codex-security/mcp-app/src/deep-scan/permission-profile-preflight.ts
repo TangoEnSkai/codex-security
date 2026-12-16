@@ -861,7 +861,7 @@ function existingAllowlistExcludesProfile(
  * placeholders; every unexpected non-null field still participates in the
  * strict comparison. A display description does not affect permissions.
  */
-function comparableProfile(
+export function comparableProfile(
   value: Readonly<Record<string, unknown>>,
 ): JsonRecord {
   const { description: _description, ...rest } = stripNullObjectFields(

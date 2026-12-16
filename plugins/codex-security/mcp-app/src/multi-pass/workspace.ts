@@ -33,6 +33,7 @@ export interface WorkspaceSource {
   commit: string;
   root: string;
   snapshotObjects?: string;
+  privateGitObjects?: boolean;
   submodules?: SubmoduleSnapshot;
   cache?: { alternates?: Promise<string>; baseline?: JudgeBaseline };
   git: string;
@@ -350,6 +351,13 @@ async function checkout(
     await mkdir(repo, { recursive: true });
     await initializeGit(source, repo);
     await git("checkout", "--quiet", "--detach", commit);
+    if (source.privateGitObjects) {
+      // A restricted role cannot follow Git alternates back into the source
+      // repository. Keep the selected commit and tree without its history.
+      await writeFile(join(repo, ".git/shallow"), commit + "\n");
+      await git("repack", "-a");
+      await rm(join(repo, ".git/objects/info/alternates"));
+    }
     if (solver) {
       // Preserve the baseline stat cache for large checkouts, even on retries.
       baseIndex = {

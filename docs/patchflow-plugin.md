@@ -16,8 +16,11 @@ Configure custom model providers and endpoints in your user settings.
 PatchFlow rejects repository overrides to the selected provider before signing
 in or starting a thread.
 PatchFlow runs repository commands without network access and limits shell
-environment inheritance to Codex's core variables. It stops if Codex cannot
-enforce the requested sandbox.
+environment inheritance to Codex's core variables. Each role gets a separate
+workspace with local Git objects for the selected commit. The
+`codex_security_patchflow` permission profile limits file access to that
+workspace, the executables and Codex's minimal runtime files. PatchFlow stops
+if the installed sandbox cannot enforce this profile.
 
 ## Build the local marketplace
 

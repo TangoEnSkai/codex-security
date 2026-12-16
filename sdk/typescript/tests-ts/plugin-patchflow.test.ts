@@ -172,6 +172,8 @@ test.skipIf(process.platform === "win32")(
     await using fixture = await scopedTemporaryDirectory("patchflow sandbox ");
     initGitFixture(fixture.path, { "finding.md": "Check access." });
     for (const response of [
+      { SYNTHETIC_PROFILE_MODE: "widened" },
+      { SYNTHETIC_PROFILE_MODE: "fallback" },
       {
         SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
           config: {

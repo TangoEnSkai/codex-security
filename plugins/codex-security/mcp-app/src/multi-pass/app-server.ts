@@ -1,11 +1,42 @@
-import { dirname, isAbsolute, relative } from "node:path";
-import { withPreflightClient } from "../deep-scan/permission-profile-preflight.js";
+import { realpath } from "node:fs/promises";
+import nodeModule from "node:module";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { profileConfigOverrides } from "../../../scripts/codex_profile.mjs";
+import {
+  comparableProfile,
+  withPreflightClient,
+} from "../deep-scan/permission-profile-preflight.js";
 import {
   appServerCyberAccessProgram,
   trustedPatchCatalog,
 } from "../cli-daybreak.js";
 import { asRecord } from "../record.js";
 import type { RunPatchTurn } from "./turn.js";
+
+const profileId = "codex_security_patchflow";
+
+// On Linux the sandbox re-executes the native binary, which can be separate
+// from the npm launcher. Grant access to the executable, never its parent.
+async function sandboxExecutable(codexPath: string) {
+  const path = await realpath(codexPath);
+  if (process.platform !== "linux" || basename(path) !== "codex.js")
+    return path;
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  let root;
+  try {
+    root = dirname(
+      nodeModule
+        .createRequire(path)
+        .resolve(`@openai/codex-linux-${process.arch}/package.json`),
+    );
+  } catch {
+    root = dirname(dirname(path));
+  }
+  return realpath(
+    join(root, "vendor", arch + "-unknown-linux-musl", "bin", "codex"),
+  );
+}
 
 /** The installed plugin uses the caller's Codex executable and native profile. */
 export function patchTurn(
@@ -15,6 +46,18 @@ export function patchTurn(
   return async ({ directory, signal, role, prompt, outputSchema, onEvent }) => {
     const solver = role === "solver";
     const apiKey = env["CODEX_API_KEY"];
+    // Reviewers need the patch beside their repo. The judge starts at the
+    // role root, where the candidate copies and review inputs live.
+    const root = role === "judge" ? directory : dirname(directory);
+    const profile = {
+      filesystem: {
+        ":minimal": "read",
+        [await sandboxExecutable(codexPath)]: { ".": "read" },
+        [process.execPath]: { ".": "read" },
+        [root]: { ".": solver ? "write" : "read" },
+      },
+      network: { enabled: false },
+    };
     // Even a previously trusted checkout cannot choose the sandbox or pass
     // the app server's credentials to repository commands.
     const project =
@@ -39,22 +82,12 @@ export function patchTurn(
       "shell_environment_policy.ignore_default_excludes=false",
       "--config",
       "shell_environment_policy.experimental_use_profile=false",
-      "--config",
-      "sandbox_workspace_write.network_access=false",
+      ...profileConfigOverrides({
+        default_permissions: profileId,
+        [`permissions.${profileId}`]: profile,
+      }).flatMap((setting) => ["--config", setting]),
     ];
     if (apiKey) args.push("--config", 'cli_auth_credentials_store="ephemeral"');
-    if (solver) {
-      // Include the solver's sibling PR description, never the source checkout.
-      args.push(
-        "--config",
-        "sandbox_workspace_write.writable_roots=" +
-          JSON.stringify([dirname(directory)]),
-        "--config",
-        "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-        "--config",
-        "sandbox_workspace_write.exclude_slash_tmp=true",
-      );
-    }
     return withPreflightClient(
       {
         context: "patchflow",
@@ -79,7 +112,13 @@ export function patchTurn(
             "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
           );
         const shell = asRecord(settings.shell_environment_policy);
+        const configured = asRecord(
+          asRecord(settings.permissions)?.[profileId],
+        );
         if (
+          settings.default_permissions !== profileId ||
+          !configured ||
+          !isDeepStrictEqual(comparableProfile(configured), profile) ||
           shell?.inherit !== "core" ||
           shell.ignore_default_excludes !== false ||
           shell.experimental_use_profile !== false ||
@@ -96,7 +135,7 @@ export function patchTurn(
           threadSource: solver ? "security_remediation" : "security_validation",
           ephemeral: true,
           approvalPolicy: "never",
-          sandbox: solver ? "workspace-write" : "read-only",
+          permissions: profileId,
           ...(servers.length && {
             config: {
               mcp_servers: Object.fromEntries(
@@ -117,6 +156,7 @@ export function patchTurn(
         const sandbox = asRecord(started.sandbox);
         const roots = sandbox?.writableRoots;
         if (
+          asRecord(started.activePermissionProfile)?.id !== profileId ||
           started.approvalPolicy !== "never" ||
           sandbox?.type !== (solver ? "workspaceWrite" : "readOnly") ||
           sandbox.networkAccess !== false ||
@@ -135,7 +175,7 @@ export function patchTurn(
         const preflight = await request("command/exec", {
           command: [process.execPath, "-e", ""],
           cwd: directory,
-          sandboxPolicy: sandbox,
+          permissionProfile: profileId,
         });
         if (preflight.exitCode !== 0)
           throw new Error(
@@ -155,6 +195,7 @@ export function patchTurn(
         let answer: string | undefined;
         for await (const event of client.turnEvents({
           threadId,
+          permissions: profileId,
           cyberAccessProgram,
           outputSchema,
           input: [{ type: "text", text: prompt, text_elements: [] }],

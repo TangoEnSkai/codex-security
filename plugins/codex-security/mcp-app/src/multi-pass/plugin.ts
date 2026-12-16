@@ -152,7 +152,12 @@ export async function generatePatchProposal(
   if (env["CODEX_HOME"]) env["CODEX_HOME"] = home;
   const root = await mkdtemp(join(temporary, "patchflow-"));
   try {
-    const workspace = { ...source, root, commit };
+    const workspace = {
+      ...source,
+      root,
+      commit,
+      privateGitObjects: true,
+    };
     const run = patchTurn(codex.executable, env);
     const outcome = await runController(
       {

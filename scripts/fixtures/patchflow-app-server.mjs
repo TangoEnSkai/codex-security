@@ -4,24 +4,50 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 assert.equal(process.argv[2], "app-server");
+const profileId = "codex_security_patchflow";
+const definition = process.argv.find((arg) =>
+  arg.startsWith("permissions." + profileId + "="),
+);
+assert.ok(definition?.includes('":minimal" = "read"'));
+assert.ok(!definition.includes('":root"'));
+assert.ok(definition.includes("enabled = false"));
+const solver = definition.includes('"write"');
+const root =
+  basename(process.cwd()) === "repo" ? dirname(process.cwd()) : process.cwd();
+assert.ok(definition.includes(JSON.stringify(root)));
+const profileMode = process.env.SYNTHETIC_PROFILE_MODE;
+const profile = {
+  filesystem: {
+    ":minimal": "read",
+    [fileURLToPath(import.meta.url)]: { ".": "read" },
+    [process.execPath]: { ".": "read" },
+    [root]: { ".": solver ? "write" : "read" },
+    ...(profileMode === "widened" && { ":root": "read" }),
+  },
+  network: { enabled: false },
+};
 for (const flag of [
-  "sandbox_workspace_write.network_access=false",
+  `default_permissions="${profileId}"`,
   'shell_environment_policy.inherit="core"',
   "shell_environment_policy.ignore_default_excludes=false",
   "allow_login_shell=false",
 ])
   assert.ok(process.argv.includes(flag), "Missing PatchFlow setting " + flag);
 const home = process.env.PATCHFLOW_DEMO;
-const configResponse = process.env.SYNTHETIC_CONFIG_RESPONSE;
+const configResponse = process.env.SYNTHETIC_CONFIG_RESPONSE
+  ? JSON.parse(process.env.SYNTHETIC_CONFIG_RESPONSE)
+  : undefined;
 const sandboxResponse = process.env.SYNTHETIC_SANDBOX_RESPONSE;
 const threadId = "demo-" + process.pid;
 const turnId = "turn-1";
@@ -42,10 +68,12 @@ function answer({ outputSchema, input }) {
     input[0].text.split("Execution context (data):\n").at(-1),
   );
   assert.equal(thread.ephemeral, true);
-  assert.equal(
-    thread.sandbox,
-    schema === "SolverReport" ? "workspace-write" : "read-only",
-  );
+  assert.equal(solver, schema === "SolverReport");
+  assert.equal(thread.permissions, profileId);
+  assert.equal(thread.sandbox, undefined);
+  const checkout = schema === "AgenticBatchRatings" ? "repo" : ".";
+  assert.ok(!existsSync(join(checkout, ".git/objects/info/alternates")));
+  execFileSync("git", ["-C", checkout, "cat-file", "-e", "HEAD^{tree}"]);
   appendFileSync(
     join(home, "turns.jsonl"),
     JSON.stringify({ schema, pid: process.pid }) + "\n",
@@ -131,27 +159,34 @@ function answer({ outputSchema, input }) {
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
-  if (configResponse || sandboxResponse)
+  if (configResponse || sandboxResponse || profileMode)
     appendFileSync(join(home, "requests.log"), method + "\n");
   if (method === "initialized") continue;
   if (method === "thread/start") thread = params;
+  if (method === "command/exec") {
+    assert.equal(params.permissionProfile, profileId);
+    assert.equal(params.sandboxPolicy, undefined);
+  }
+  if (method === "turn/start") assert.equal(params.permissions, profileId);
   const replies = {
     initialize: {},
     "account/login/start": { type: "apiKey" },
-    "config/read": configResponse
-      ? JSON.parse(configResponse)
-      : {
-          config: {
-            model: "fixture",
-            shell_environment_policy: {
-              inherit: "core",
-              ignore_default_excludes: false,
-              experimental_use_profile: false,
-            },
-            allow_login_shell: false,
-          },
-          layers: [],
+    "config/read": {
+      layers: [],
+      ...configResponse,
+      config: {
+        model: "fixture",
+        default_permissions: profileId,
+        permissions: { [profileId]: profile },
+        shell_environment_policy: {
+          inherit: "core",
+          ignore_default_excludes: false,
+          experimental_use_profile: false,
         },
+        allow_login_shell: false,
+        ...configResponse?.config,
+      },
+    },
     "experimentalFeature/list": {
       data: [{ name: "cli_daybreak", enabled: false }],
     },
@@ -160,8 +195,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     "thread/start": {
       thread: { id: threadId, ephemeral: true },
       approvalPolicy: "never",
+      activePermissionProfile: {
+        id: profileMode === "fallback" ? ":read-only" : profileId,
+      },
       sandbox: {
-        ...(thread?.sandbox === "workspace-write"
+        ...(solver
           ? {
               type: "workspaceWrite",
               networkAccess: false,
