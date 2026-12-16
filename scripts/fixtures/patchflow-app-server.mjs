@@ -61,6 +61,7 @@ function answer({ outputSchema, input }) {
           : "Require the tenant ID to match.";
     writeFileSync(context.pr_description_path, summary);
     return {
+      outcome: "patch",
       summary,
       checks: [],
       limitations: ["Synthetic response, no tests run by the solver."],
