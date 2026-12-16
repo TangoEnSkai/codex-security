@@ -162,6 +162,41 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "PatchFlow checks the source of every notify argument before login",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow notify ");
+    initGitFixture(fixture.path, { "finding.md": "Check access." });
+    const user = { name: { type: "user" }, version: "synthetic" };
+    const project = { name: { type: "project" }, version: "synthetic" };
+    for (const [command, argument] of [
+      [project, user],
+      [user, project],
+      [user, undefined],
+      [user, user],
+    ] as const) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      const trusted = command === user && argument === user;
+      await expect(
+        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
+          ...demoEnvironment(home.path),
+          CODEX_API_KEY: "synthetic-offline-demo",
+          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+            config: { notify: ["announce", "done"] },
+            origins: { "notify.0": command, "notify.1": argument },
+          }),
+          SYNTHETIC_PROFILE_MODE: "fallback",
+        }),
+      ).rejects.toThrow(
+        trusted ? "requested PatchFlow sandbox" : "trusted source for notify",
+      );
+      const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      expect(requests.includes("account/login/start")).toBe(trusted);
+      expect(requests.includes("thread/start")).toBe(trusted);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "PatchFlow checks each host hook command before login and thread creation",
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow hooks ");

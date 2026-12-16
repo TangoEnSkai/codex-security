@@ -176,6 +176,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (method === "thread/start") {
     thread = params;
+    assert.deepEqual(
+      thread.config.notify,
+      configResponse?.config?.notify ?? [],
+    );
     if (configResponse?.config?.model_providers?.custom?.auth)
       appendFileSync(
         join(home, "provider.jsonl"),

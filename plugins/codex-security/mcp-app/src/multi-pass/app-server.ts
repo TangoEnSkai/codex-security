@@ -193,6 +193,18 @@ export function patchTurn(
         const sources = asRecord(origins);
         if (!trustedHooks(settings.hooks, sources))
           throw new Error("PatchFlow requires a trusted source for hooks.");
+        // Notifications run on the host. Codex reports a source for each
+        // argument, including the command itself at notify.0.
+        const notify = settings.notify ?? [];
+        if (
+          !Array.isArray(notify) ||
+          !notify.every(
+            (arg, i) =>
+              typeof arg === "string" &&
+              trustedPatchOrigin(sources?.[`notify.${i}`]),
+          )
+        )
+          throw new Error("PatchFlow requires a trusted source for notify.");
         for (const key of MODEL_FILE_SETTINGS) {
           if (settings[key] != null && !trustedPatchOrigin(sources?.[key]))
             throw new Error(`PatchFlow requires a trusted source for ${key}.`);
@@ -227,6 +239,8 @@ export function patchTurn(
           permissions: profileId,
           config: {
             ...auth,
+            // Pin the checked command even if the project changes at startup.
+            notify,
             ...(servers.length && {
               mcp_servers: Object.fromEntries(
                 servers.map((name) => [name, { enabled: false }]),
