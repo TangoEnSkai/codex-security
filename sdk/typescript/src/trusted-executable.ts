@@ -13,14 +13,8 @@ import {
   sep,
 } from "node:path";
 
-/** These credentials are consumed by the host, never by child processes. */
-export function isHostCredential(name: string): boolean {
-  const key = name.toUpperCase();
-  return (
-    key === "CODEX_SECURITY_EMBEDDINGS_API_KEY" ||
-    key === "TENZAI_SERVICE_ACCOUNT_TOKEN"
-  );
-}
+import { isHostCredential } from "./multi-pass/environment.ts";
+export { isHostCredential };
 
 export interface TrustedExecutable {
   executable: string;
