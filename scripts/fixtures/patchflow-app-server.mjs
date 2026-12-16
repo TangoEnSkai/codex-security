@@ -102,9 +102,10 @@ function answer({ outputSchema, input }) {
         : first
           ? "Deny all reads."
           : "Require the tenant ID to match.";
-    writeFileSync(context.pr_description_path, summary);
+    assert.equal(context.pr_description_path, undefined);
     return {
       outcome: "patch",
+      pr_desc_md: summary,
       summary,
       checks: [],
       limitations: ["Synthetic response, no tests run by the solver."],
