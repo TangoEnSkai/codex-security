@@ -89,6 +89,18 @@ export async function buildMcpApp({ output }) {
   );
   await build({
     bundle: true,
+    entryPoints: [join(root, "src/multi-pass/plugin.ts")],
+    // YAML's CommonJS parser requires Node built-ins at runtime.
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+    format: "esm",
+    outfile: join(mcpDir, "patchflow/runtime.mjs"),
+    platform: "node",
+    target: "node22",
+  });
+  await build({
+    bundle: true,
     entryPoints: [
       join(root, "src/session-decompression.ts"),
       join(root, "src/deep-scan/permission-profile-preflight.ts"),

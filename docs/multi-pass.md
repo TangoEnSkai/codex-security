@@ -41,3 +41,6 @@ Use your own executor with
 
 See [patch options](../sdk/typescript/docs/cli.md#choose-a-patch-mode) to
 change the candidate count or round limit.
+
+To review a diff against committed `HEAD` without applying it, use the
+[PatchFlow skill](patchflow-plugin.md) in Codex.

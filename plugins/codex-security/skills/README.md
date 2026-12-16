@@ -48,6 +48,7 @@ Use a trusted checkout, a compatible CLI and a disposable Linux Docker executor.
 ## Fix a vulnerability
 
 - [fix-finding](fix-finding/SKILL.md) patches a vulnerability and checks that the fix stops the attack and preserves normal use.
+- [patchflow](patchflow/SKILL.md) compares two patches for one finding and returns a reviewed diff without applying it. Request this skill explicitly.
 - [verify-fix](verify-fix/SKILL.md) checks an existing fix. Give it the original finding and the current checkout to see whether the fix worked or what evidence is missing.
 - [propose-security-hardening](propose-security-hardening/SKILL.md) compares design changes that could keep the same kind of bug from turning up again.
 

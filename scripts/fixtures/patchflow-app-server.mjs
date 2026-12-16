@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// Offline stdio peer used only by the demo. It never executes fixture code.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+assert.equal(process.argv[2], "app-server");
+const home = process.env.PATCHFLOW_DEMO;
+const threadId = "demo-" + process.pid;
+const turnId = "turn-1";
+const send = (event) => console.log(JSON.stringify(event));
+const completed = (item) =>
+  send({ method: "item/completed", params: { threadId, turnId, item } });
+let thread;
+
+const owner = 'actor["id"] == document["owner_id"]';
+const tenant = 'actor["tenant_id"] == document["tenant_id"]';
+const source = (condition) =>
+  `def can_read(actor, document):\n    return ${condition}\n`;
+const fixed = source(owner + " and " + tenant);
+
+function answer({ outputSchema, input }) {
+  const schema = outputSchema.title;
+  const context = JSON.parse(
+    input[0].text.split("Execution context (data):\n").at(-1),
+  );
+  assert.equal(thread.ephemeral, true);
+  assert.equal(
+    thread.sandbox,
+    schema === "SolverReport" ? "workspace-write" : "read-only",
+  );
+  appendFileSync(
+    join(home, "turns.jsonl"),
+    JSON.stringify({ schema, pid: process.pid }) + "\n",
+  );
+
+  if (schema === "SolverReport") {
+    assert.ok(lstatSync("access.py").isFile());
+    assert.equal(readFileSync("access.py", "utf8"), source(owner));
+    // Claim a unique proposal without depending on solver scheduling.
+    const first = mkdirSync(join(home, "first"), { recursive: true });
+    const proposed = first
+      ? process.env.PATCHFLOW_DEMO_MODE
+        ? source("False")
+        : fixed
+      : source(tenant);
+    writeFileSync("access.py", proposed);
+    const summary =
+      proposed === fixed
+        ? "Require both the owner ID and the tenant ID to match."
+        : first
+          ? "Deny all reads."
+          : "Require the tenant ID to match.";
+    writeFileSync(context.pr_description_path, summary);
+    return {
+      summary,
+      checks: [],
+      limitations: ["Synthetic response, no tests run by the solver."],
+    };
+  }
+  if (schema === "ReviewResult") {
+    const contents = readFileSync("access.py", "utf8");
+    assert.ok(
+      readFileSync(context.candidate_patch_path, "utf8").includes("access.py"),
+    );
+    return {
+      assessment_md:
+        contents === fixed
+          ? "The same-tenant owner retains access and cross-tenant reads fail."
+          : contents === source(tenant)
+            ? "A non-owner in the same tenant can still read."
+            : "A legitimate owner can no longer read.",
+    };
+  }
+  assert.equal(schema, "AgenticBatchRatings");
+  const ratings = {};
+  let selected_patch_id = null;
+  for (const [id, candidate] of Object.entries(context.candidates)) {
+    assert.deepEqual(Object.keys(candidate.reviews).sort(), [
+      "behavior",
+      "completeness",
+      "maintainability",
+    ]);
+    const contents = readFileSync(
+      join(candidate.repository_root, "access.py"),
+      "utf8",
+    );
+    if (contents === fixed) selected_patch_id = id;
+    ratings[id] = {
+      score: contents === fixed ? 9 : 3,
+      feedback: candidate.reviews.behavior.assessment_md,
+    };
+  }
+  // Run the controller-generated Git inspection commands with no shell.
+  for (const command of context.workspace_verification_command.split("\n")) {
+    const [exe, ...args] = command.split(" ");
+    assert.equal(exe, "git");
+    completed({
+      type: "commandExecution",
+      command,
+      cwd: process.cwd(),
+      status: "completed",
+      exitCode: 0,
+      aggregatedOutput: execFileSync("git", args, { encoding: "utf8" }),
+    });
+  }
+  return {
+    ratings,
+    selected_patch_id,
+    justification: "Checked owner and tenant equality in both candidate trees.",
+  };
+}
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { method, id, params } = JSON.parse(line);
+  if (method === "initialized") continue;
+  if (method === "thread/start") thread = params;
+  const replies = {
+    initialize: {},
+    "account/login/start": { type: "apiKey" },
+    "config/read": { config: { model: "fixture" }, layers: [] },
+    "experimentalFeature/list": {
+      data: [{ name: "cli_daybreak", enabled: false }],
+    },
+    "account/read": { account: { type: "apiKey" } },
+    "model/list": { data: [{ model: "fixture", availableAccessPrograms: {} }] },
+    "thread/start": {
+      thread: { id: threadId, ephemeral: true },
+      sandbox: {
+        type:
+          thread?.sandbox === "workspace-write" ? "workspaceWrite" : "readOnly",
+      },
+      model: "fixture",
+      modelProvider: "openai",
+    },
+    "command/exec": { exitCode: 0, stdout: "", stderr: "" },
+    "turn/start": { turn: { id: turnId } },
+  };
+  assert.ok(Object.hasOwn(replies, method), "Unexpected request " + method);
+  send({ id, result: replies[method] });
+  if (method === "turn/start") {
+    completed({ type: "agentMessage", text: JSON.stringify(answer(params)) });
+    // Neither a different thread nor an earlier turn can replace the answer.
+    for (const ids of [
+      { threadId: "other-thread", turnId },
+      { threadId, turnId: "other-turn" },
+    ])
+      send({
+        method: "item/completed",
+        params: { ...ids, item: { type: "agentMessage", text: "unrelated" } },
+      });
+    send({
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: "completed" } },
+    });
+  }
+}

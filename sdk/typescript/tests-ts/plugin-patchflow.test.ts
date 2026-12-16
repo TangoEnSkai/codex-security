@@ -1,0 +1,136 @@
+import { expect, test } from "bun:test";
+import { mkdir, readFile, writeFile, symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { git, initGitFixture } from "./git-fixture.js";
+import { scopedTemporaryDirectory } from "./support/temporary-directories.js";
+
+const helper = join(
+  import.meta.dirname,
+  "../_bundled_plugin/skills/patchflow/generate.mjs",
+);
+function generatePatchProposal(
+  repository: string,
+  finding: string,
+  env?: NodeJS.ProcessEnv,
+) {
+  return promisify(execFile)("node", [helper, repository, finding], {
+    maxBuffer: Infinity,
+    env,
+  });
+}
+
+test("PatchFlow never widens a subdirectory selection to a whole repository", async () => {
+  await using fixture = await scopedTemporaryDirectory("patchflow source ");
+  initGitFixture(fixture.path, { "finding.md": "Investigate access." });
+  const subdirectory = join(fixture.path, "component");
+  await mkdir(subdirectory);
+  await expect(
+    generatePatchProposal(subdirectory, join(fixture.path, "finding.md")),
+  ).rejects.toThrow("root of a Git working tree");
+});
+
+test("PatchFlow requires a nonempty finding before launching Codex", async () => {
+  await using fixture = await scopedTemporaryDirectory("patchflow source ");
+  initGitFixture(fixture.path, { "finding.md": " \n" });
+  await expect(
+    generatePatchProposal(fixture.path, join(fixture.path, "finding.md")),
+  ).rejects.toThrow("finding is empty");
+});
+
+test("PatchFlow rejects a repository-provided executable", async () => {
+  await using fixture = await scopedTemporaryDirectory("patchflow untrusted ");
+  const finding = join(fixture.path, "finding.md");
+  initGitFixture(fixture.path, { "finding.md": "Investigate access." });
+  const executable = join(fixture.path, "codex");
+  await writeFile(executable, "", { mode: 0o700 });
+  await expect(
+    generatePatchProposal(fixture.path, finding, {
+      PATH: process.env["PATH"],
+      CODEX_CLI_PATH: executable,
+    }),
+  ).rejects.toThrow("trusted path");
+});
+
+test("a directory link in the checkout cannot select an external finding", async () => {
+  await using fixture = await scopedTemporaryDirectory("patchflow link ");
+  await using other = await scopedTemporaryDirectory("external finding ");
+  initGitFixture(fixture.path, { "access.py": "pass" });
+  await writeFile(join(other.path, "finding.md"), "Investigate access.");
+  await symlink(other.path, join(fixture.path, "linked"), "junction");
+  await expect(
+    generatePatchProposal(
+      fixture.path,
+      join(fixture.path, "linked", "finding.md"),
+    ),
+  ).rejects.toThrow("cannot link outside");
+});
+
+test("a Git pointer cannot borrow another repository's HEAD", async () => {
+  await using fixture = await scopedTemporaryDirectory("patchflow pointer ");
+  await using other = await scopedTemporaryDirectory("other repo ");
+  initGitFixture(other.path, { "other.txt": "other" });
+  const finding = join(fixture.path, "finding.md");
+  await writeFile(finding, "Investigate access.");
+  await writeFile(
+    join(fixture.path, ".git"),
+    "gitdir: " + join(other.path, ".git") + "\n",
+  );
+  await expect(
+    generatePatchProposal(fixture.path, finding, {
+      PATH: process.env["PATH"],
+      CODEX_CLI_PATH: join(fixture.path, "missing"),
+    }),
+  ).rejects.toThrow("not bound to the selected checkout");
+});
+
+// The deterministic app-server fixture is a POSIX shebang executable.
+test.skipIf(process.platform === "win32")(
+  "the shipped helper proposes only an accepted diff and preserves local edits",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow repo ");
+    await using linked = await scopedTemporaryDirectory("patchflow linked ");
+    const repository = linked.path;
+    initGitFixture(fixture.path, {
+      "access.py":
+        'def can_read(actor, document):\n    return actor["id"] == document["owner_id"]\n',
+      "finding.md": "Require both owner and tenant equality in can_read.",
+    });
+    git(fixture.path, "worktree", "add", "--detach", repository, "HEAD");
+    const file = join(repository, "access.py");
+    await writeFile(file, "# staged edit\n");
+    git(repository, "add", "access.py");
+    const index = git(repository, "write-tree");
+    await writeFile(file, "# worktree edit\n");
+    for (const reject of [false, true]) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      const { stdout } = await generatePatchProposal(
+        repository,
+        join(repository, "finding.md"),
+        {
+          HOME: home.path,
+          PATH: process.env["PATH"],
+          TMPDIR: home.path,
+          CODEX_CLI_PATH: join(
+            import.meta.dirname,
+            "../../../scripts/fixtures/patchflow-app-server.mjs",
+          ),
+          CODEX_API_KEY: "synthetic-offline-demo",
+          PATCHFLOW_DEMO: home.path,
+          PATCHFLOW_DEMO_MODE: reject ? "--no-winner" : undefined,
+        },
+      );
+      const result = JSON.parse(stdout);
+      expect(result.commit).toBe(git(repository, "rev-parse", "HEAD"));
+      expect(result.status).toBe(reject ? "failed" : "accepted");
+      if (reject) expect(result.candidate).toBeUndefined();
+      else {
+        expect(result.rating.score).toBe(9);
+        expect(result.candidate.output.patch).toContain('actor["tenant_id"]');
+      }
+      expect(git(repository, "write-tree")).toBe(index);
+      expect(await readFile(file, "utf8")).toBe("# worktree edit\n");
+    }
+  },
+);

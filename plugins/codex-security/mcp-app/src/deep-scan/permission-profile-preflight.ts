@@ -9,6 +9,7 @@ import type { CyberAccessProgram } from "@openai/codex-sdk";
 import { asRecord as record } from "../record.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
+import { EventEmitter, on } from "node:events";
 import { createReadStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -74,7 +75,8 @@ type RuntimeConfigReadOptions = Pick<
   readonly providerConfigOverrides?: readonly string[];
 };
 
-type PreflightContext = "helper" | "parent-config" | "scan-catalog";
+type PreflightContext =
+  "helper" | "parent-config" | "scan-catalog" | "patchflow";
 
 /** Read native effective settings, including managed provider requirements, without a turn. */
 export async function readDeepScanRuntimeConfig(
@@ -517,6 +519,7 @@ class AppServerPreflightClient {
   private readonly childClose: Promise<void>;
   private readonly stdoutLines: Interface;
   private pending: PendingRequest | undefined;
+  private notifications?: EventEmitter;
   private nextId = 1;
   private readonly stderr: Buffer[] = [];
   private terminalError: Error | undefined;
@@ -590,8 +593,14 @@ class AppServerPreflightClient {
   async initialize(): Promise<void> {
     await this.request("initialize", {
       clientInfo: {
-        name: "codex_security_deep_scan",
-        title: "Codex Security Deep Scan",
+        name:
+          this.options.context === "patchflow"
+            ? "codex_security_patchflow"
+            : "codex_security_deep_scan",
+        title:
+          this.options.context === "patchflow"
+            ? "Codex Security PatchFlow"
+            : "Codex Security Deep Scan",
         version: MCP_APP_VERSION,
       },
       capabilities: { experimentalApi: true },
@@ -675,7 +684,7 @@ class AppServerPreflightClient {
     if (this.terminalError) return Promise.reject(this.terminalError);
     const id = this.nextId++;
     return new Promise<JsonRecord>((resolve, reject) => {
-      // This no-turn preflight awaits each request before sending the next.
+      // Await each request before sending the next.
       this.pending = { id, method, resolve, reject };
       this.write({
         jsonrpc: "2.0",
@@ -684,6 +693,31 @@ class AppServerPreflightClient {
         ...(params === undefined ? {} : { params }),
       });
     });
+  }
+
+  // Subscribe before turn/start so an immediate item or completion cannot
+  // race the response. Preflight-only callers never subscribe.
+  async *turnEvents(params: JsonRecord): AsyncGenerator<JsonRecord> {
+    this.notifications = new EventEmitter();
+    const events = on(this.notifications, "notification");
+    try {
+      const started = await this.request("turn/start", params);
+      const id = record(started.turn)?.id;
+      if (typeof id !== "string")
+        throw malformedPreflightError(this.options.context);
+      for await (const [message] of events) {
+        const event = record(message.params);
+        if (!event || event.threadId !== params.threadId) continue;
+        const completed = message.method === "turn/completed";
+        if ((completed ? record(event.turn)?.id : event.turnId) !== id)
+          continue;
+        yield message;
+        if (completed) return;
+      }
+    } finally {
+      this.notifications = undefined;
+      await events.return?.();
+    }
   }
 
   async close(): Promise<void> {
@@ -732,11 +766,17 @@ class AppServerPreflightClient {
       return;
     }
     const id = message.id;
-    if (typeof id !== "number") {
-      // Notifications and server-initiated requests are irrelevant to this
-      // read-only preflight. We never answer them or start a turn.
+    if (this.options.context === "patchflow" && message.method !== undefined) {
+      if (id !== undefined) {
+        this.fail(
+          new Error(
+            "Unexpected Codex request during PatchFlow: " + message.method,
+          ),
+        );
+      } else this.notifications?.emit("notification", message);
       return;
     }
+    if (typeof id !== "number") return;
     const pending = this.pending;
     if (!pending || pending.id !== id) {
       this.fail(malformedPreflightError(this.options.context));
@@ -762,6 +802,8 @@ class AppServerPreflightClient {
     this.terminalError = error;
     this.pending?.reject(error);
     this.pending = undefined;
+    if (this.notifications?.listenerCount("error"))
+      this.notifications.emit("error", error);
   }
 
   private stopChild(): void {
@@ -877,6 +919,7 @@ function profileCollisionError(context?: "helper"): DeepScanNonRetryableError {
 }
 
 function failedOperation(context?: PreflightContext): string {
+  if (context === "patchflow") return "PatchFlow could not run the patch turn";
   if (context === "scan-catalog")
     return "Could not read the scan model catalog";
   return context === "parent-config"
@@ -886,7 +929,9 @@ function failedOperation(context?: PreflightContext): string {
 
 function malformedPreflightError(context?: PreflightContext): Error {
   return new Error(
-    context === "parent-config" || context === "scan-catalog"
+    context === "parent-config" ||
+      context === "scan-catalog" ||
+      context === "patchflow"
       ? `${failedOperation(context)}. Codex returned an invalid app-server response.`
       : `${failedOperation(context)} with this Codex configuration. ${subject(context)} did not run.`,
   );
@@ -1013,6 +1058,7 @@ export function deepScanPermissionProfileFallbackError(
 
 function subject(context?: PreflightContext): string {
   if (context === "scan-catalog") return "The scan";
+  if (context === "patchflow") return "PatchFlow";
   return context === "helper" ? "Read-only Codex helper" : "Deep Scan";
 }
 

@@ -10,7 +10,7 @@ export interface TrustedExecutable {
 export type TraceTool = "git" | "opengrep" | "rg";
 
 export async function resolveTrustedExecutable(
-  name: TraceTool,
+  name: TraceTool | "codex",
   environment: Readonly<Record<string, string | undefined>>,
   protectedRoot: string,
 ): Promise<TrustedExecutable | null> {

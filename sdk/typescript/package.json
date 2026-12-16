@@ -82,6 +82,7 @@
     "build:evals": "node --run build && tsc -p ../../evals/tsconfig.json",
     "build:examples": "node scripts/sync-patchflow.mjs && tsc -p tsconfig.examples.json",
     "build:plugin": "node scripts/build-plugin.mjs",
+    "build:plugin:patchflow": "node scripts/build-patchflow-plugin.mjs",
     "check:plugin-source": "node scripts/check-plugin-source.mjs",
     "check:package": "node scripts/check-package.mjs",
     "format": "prettier --check --ignore-path .gitignore --ignore-path .prettierignore \"**/*.{cjs,mjs,js,ts,mts,tsx,json}\" \"../../.github/scripts/*.mts\" \"../../docker/wolfi/*.mts\" \"../../examples/custom-validation/*.mts\" \"../../evals/{secret-discovery,standard-time-budget,workflow-routing}/*.mts\" \"../../evals/triage-finding/{assertions,scripts,sastbench/assertions,sastbench/scripts}/*.mts\" \"../../evals/triage-finding/types.ts\" \"../../evals/tsconfig.json\" && node scripts/check-markdown.mjs",
