@@ -28,10 +28,17 @@ async function readFinding(path: string, repository: string, target: string) {
   const handle = await open(canonical, "r");
   try {
     const opened = await handle.stat({ bigint: true });
+    // On Windows, lstat and fstat can report different volume serial widths.
+    // Check the open handle's file ID and recheck the full path identity.
+    const current =
+      process.platform === "win32"
+        ? await lstat(canonical, { bigint: true })
+        : opened;
     if (
       !opened.isFile() ||
-      selected.dev !== opened.dev ||
-      selected.ino !== opened.ino
+      selected.ino !== opened.ino ||
+      selected.dev !== current.dev ||
+      selected.ino !== current.ino
     )
       throw new Error("The selected finding changed while opening it.");
     const finding = await handle.readFile("utf8");
