@@ -17,28 +17,59 @@ import {
   ScanExecutionResultSchema,
   type ScanExecutionResult,
 } from "./scan-executor.js";
+import type {
+  MultiPassPatchResult,
+  RoundRecord,
+} from "./multi-pass/contracts.js";
+import type { PatchRole } from "./multi-pass/turn.js";
 import { VERSION } from "./version.js";
 
-export const HostedRemediationInputSchema = z.strictObject({
-  version: z.literal(1),
-  operation: z.enum(["patch", "verify"]),
-  repository: z.string().min(1),
-  revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-  finding: z.strictObject({
-    id: z.string().min(1),
-    context: z.string().trim().min(1),
-  }),
-  instructions: z.string().optional(),
-  validationInstructions: z.string().optional(),
-  verificationMode: VerificationModeSchema.optional(),
-  model: z.string().min(1),
-  reasoningEffort: z.string(),
-  identity: z.strictObject({
-    runId: z.string().min(1),
-    attemptId: z.string().min(1),
-    buildId: z.string().min(1),
-  }),
-});
+export const HostedRemediationInputSchema = z
+  .strictObject({
+    version: z.literal(1),
+    operation: z.enum(["patch", "verify"]),
+    mode: z.enum(["standard", "multi-pass"]).optional(),
+    candidates: z.int().positive().optional(),
+    allowNoPatch: z.boolean().optional(),
+    maxRounds: z.int().positive().optional(),
+    repository: z.string().min(1),
+    revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    finding: z.strictObject({
+      id: z.string().min(1),
+      context: z.string().trim().min(1),
+    }),
+    instructions: z.string().optional(),
+    validationInstructions: z.string().optional(),
+    verificationMode: VerificationModeSchema.optional(),
+    model: z.string().min(1),
+    reasoningEffort: z.string(),
+    identity: z.strictObject({
+      runId: z.string().min(1),
+      attemptId: z.string().min(1),
+      buildId: z.string().min(1),
+    }),
+  })
+  .refine(
+    (input) => input.operation === "patch" || input.mode === undefined,
+    "Patch mode requires operation patch.",
+  )
+  .refine(
+    (input) =>
+      input.mode === "multi-pass" ||
+      (input.candidates === undefined &&
+        input.allowNoPatch === undefined &&
+        input.maxRounds === undefined),
+    "candidates, allowNoPatch and maxRounds require multi-pass mode.",
+  )
+  .refine(
+    (input) => !input.allowNoPatch || input.candidates !== undefined,
+    "allowNoPatch requires candidates.",
+  )
+  .refine(
+    (input) =>
+      input.mode !== "multi-pass" || input.verificationMode === undefined,
+    "verificationMode is only available for standard remediation.",
+  );
 
 export type HostedRemediationInput = z.infer<
   typeof HostedRemediationInputSchema
@@ -57,6 +88,11 @@ export interface RemediationExecutionRequest {
   reasoningEffort: HostedRemediationInput["reasoningEffort"];
   sandbox: "workspace-write" | "read-only";
   runtime: { pluginRoot: string; pluginVersion: string };
+  /** Host mounts just this role workspace and starts the agent in directory. */
+  multiPass?: Pick<PatchRole, "role" | "outputSchema"> & {
+    workspace: string;
+    directory: string;
+  };
 }
 
 export type RemediationExecutionResult = ScanExecutionResult;
@@ -89,6 +125,18 @@ export interface HostedRemediationResult {
   status: RemediationExecutionResult["status"];
   provenance: { cliVersion: string; pluginVersion: string; buildId: string };
   execution?: RemediationExecutionResult;
+  executions?: (RemediationExecutionResult & { role: PatchRole["role"] })[];
+  multiPass?: MultiPassPatchResult & {
+    reason?: string;
+    evidence: (Omit<RoundRecord, "candidate" | "attempts"> & {
+      attempts?: (Omit<
+        NonNullable<RoundRecord["attempts"]>[number],
+        "candidate"
+      > & {
+        patch_id?: string;
+      })[];
+    })[];
+  };
   patch?: FindingPatch;
   verification?: FindingVerification;
   error?: { code: string; message: string; reason?: "revision_changed" };
@@ -119,6 +167,37 @@ export async function runHostedRemediation(
     throw new HostedRemediationPreparationError();
   const pluginRoot = await bundledPluginRoot();
   const { version: pluginVersion } = await pluginMetadata(pluginRoot);
+  const target = {
+    version: 1 as const,
+    operation: input.operation,
+    repository,
+    revision: input.revision,
+    identity: input.identity,
+    findingId: input.finding.id,
+  };
+  const base = {
+    ...target,
+    provenance: {
+      cliVersion: VERSION,
+      pluginVersion,
+      buildId: input.identity.buildId,
+    },
+  };
+  const onEvent = (event: RemediationExecutionEvent) => {
+    void Promise.resolve()
+      .then(() => options.onEvent?.(event))
+      .catch(() => {});
+  };
+  if (input.mode === "multi-pass") {
+    await preloadIntegrationClients();
+    const { runHostedMultiPass } = await import("./multi-pass/hosted.js");
+    return runHostedMultiPass(
+      input,
+      base,
+      { pluginRoot, pluginVersion },
+      { executor: options.executor, signal, onEvent },
+    );
+  }
   let prompt = await remediationPrompt({
     operation: input.operation,
     pluginRoot,
@@ -143,14 +222,6 @@ export async function runHostedRemediation(
       prompt,
     ].join("\n");
   }
-  const target = {
-    version: 1 as const,
-    operation: input.operation,
-    repository,
-    revision: input.revision,
-    identity: input.identity,
-    findingId: input.finding.id,
-  };
   const request: RemediationExecutionRequest = {
     ...target,
     requestId: randomUUID(),
@@ -160,20 +231,7 @@ export async function runHostedRemediation(
     sandbox: input.operation === "verify" ? "read-only" : "workspace-write",
     runtime: { pluginRoot, pluginVersion },
   };
-  const base = {
-    ...target,
-    provenance: {
-      cliVersion: VERSION,
-      pluginVersion,
-      buildId: input.identity.buildId,
-    },
-  };
   let execution: RemediationExecutionResult | undefined;
-  const onEvent = (event: RemediationExecutionEvent) => {
-    void Promise.resolve()
-      .then(() => options.onEvent?.(event))
-      .catch(() => {});
-  };
   try {
     if (request.sandbox === "workspace-write")
       await preloadIntegrationClients();
