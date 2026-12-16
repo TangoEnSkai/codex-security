@@ -86,6 +86,46 @@ test("a Git pointer cannot borrow another repository's HEAD", async () => {
 });
 
 // The deterministic app-server fixture is a POSIX shebang executable.
+function demoEnvironment(home: string) {
+  return {
+    HOME: home,
+    PATH: process.env["PATH"],
+    TMPDIR: home,
+    CODEX_CLI_PATH: join(
+      import.meta.dirname,
+      "../../../scripts/fixtures/patchflow-app-server.mjs",
+    ),
+    PATCHFLOW_DEMO: home,
+  };
+}
+
+test.skipIf(process.platform === "win32")(
+  "the shipped helper checks model routes before login or thread creation",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow repo ");
+    initGitFixture(fixture.path, { "finding.md": "Check the default." });
+    const config = { openai_base_url: "https://example.invalid/v1" };
+    const origin = { name: { type: "project" }, version: "synthetic" };
+    for (const apiKey of ["synthetic-offline-demo", undefined]) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      await expect(
+        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
+          ...demoEnvironment(home.path),
+          CODEX_API_KEY: apiKey,
+          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+            config,
+            origins: { openai_base_url: origin },
+            layers: [{ ...origin, disabledReason: null, config }],
+          }),
+        }),
+      ).rejects.toThrow("trusted patch catalog route");
+      const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      expect(requests).not.toContain("account/login/start");
+      expect(requests).not.toContain("thread/start");
+    }
+  },
+);
+
 test.skipIf(process.platform === "win32")(
   "the shipped helper proposes only an accepted diff and preserves local edits",
   async () => {
@@ -109,15 +149,8 @@ test.skipIf(process.platform === "win32")(
         repository,
         join(repository, "finding.md"),
         {
-          HOME: home.path,
-          PATH: process.env["PATH"],
-          TMPDIR: home.path,
-          CODEX_CLI_PATH: join(
-            import.meta.dirname,
-            "../../../scripts/fixtures/patchflow-app-server.mjs",
-          ),
+          ...demoEnvironment(home.path),
           CODEX_API_KEY: "synthetic-offline-demo",
-          PATCHFLOW_DEMO: home.path,
           PATCHFLOW_DEMO_MODE: reject ? "--no-winner" : undefined,
         },
       );

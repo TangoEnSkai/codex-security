@@ -1,6 +1,9 @@
 import { dirname } from "node:path";
 import { withPreflightClient } from "../deep-scan/permission-profile-preflight.js";
-import { appServerCyberAccessProgram } from "../cli-daybreak.js";
+import {
+  appServerCyberAccessProgram,
+  trustedPatchCatalog,
+} from "../cli-daybreak.js";
 import { asRecord } from "../record.js";
 import type { RunPatchTurn } from "./turn.js";
 
@@ -38,13 +41,17 @@ export function patchTurn(
       },
       async (client) => {
         const request = client.request.bind(client);
-        const { config } = await request("config/read", {
+        const { config, origins } = await request("config/read", {
           cwd: directory,
           includeLayers: true,
         });
         const settings = asRecord(config);
         if (!settings)
           throw new Error("Codex did not return the effective configuration.");
+        if (!trustedPatchCatalog(settings, origins))
+          throw new Error(
+            "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
+          );
         if (apiKey && (settings.model_provider ?? "openai") === "openai")
           await request("account/login/start", { type: "apiKey", apiKey });
         // A repository cannot add integrations or request approvals for a repair.

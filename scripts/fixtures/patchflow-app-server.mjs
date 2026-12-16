@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 
 assert.equal(process.argv[2], "app-server");
 const home = process.env.PATCHFLOW_DEMO;
+const configResponse = process.env.SYNTHETIC_CONFIG_RESPONSE;
 const threadId = "demo-" + process.pid;
 const turnId = "turn-1";
 const send = (event) => console.log(JSON.stringify(event));
@@ -122,12 +123,15 @@ function answer({ outputSchema, input }) {
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
+  if (configResponse) appendFileSync(join(home, "requests.log"), method + "\n");
   if (method === "initialized") continue;
   if (method === "thread/start") thread = params;
   const replies = {
     initialize: {},
     "account/login/start": { type: "apiKey" },
-    "config/read": { config: { model: "fixture" }, layers: [] },
+    "config/read": configResponse
+      ? JSON.parse(configResponse)
+      : { config: { model: "fixture" }, layers: [] },
     "experimentalFeature/list": {
       data: [{ name: "cli_daybreak", enabled: false }],
     },
