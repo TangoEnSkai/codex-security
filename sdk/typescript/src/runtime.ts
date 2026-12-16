@@ -4,7 +4,7 @@ import {
   executablePathForSpawn,
   isExecutableFile,
 } from "./executable-path.js";
-import { retryWindowsRename } from "./retry-windows-rename.js";
+import { retryWindowsRename as retryWindowsDirectoryOperation } from "./retry-windows-rename.js";
 export { executablePathForSpawn } from "./executable-path.js";
 import {
   contractHelper,
@@ -2053,7 +2053,7 @@ async function extractValidatedPluginZip(
     const relativeRoot = relative(staging, pluginRoot);
     if (process.platform === "win32") {
       publishingOnWindows = true;
-      await retryWindowsRename(
+      await retryWindowsDirectoryOperation(
         async () => {
           throwIfAborted(signal);
           if (await lstat(destination).catch(nullIfMissingFile))
@@ -3112,7 +3112,11 @@ export function environmentWithGit(
 }
 
 export async function cleanupSdkDirectory(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true });
+  // On Windows a child process can temporarily hold a directory handle
+  // after exiting. Bun does not implement the retry options on fs.rm.
+  await retryWindowsDirectoryOperation(() =>
+    rm(path, { recursive: true, force: true }),
+  );
 }
 
 /** @internal Own the pipes and shutdown of a private Codex app-server. */
