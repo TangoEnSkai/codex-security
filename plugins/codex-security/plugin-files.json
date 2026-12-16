@@ -19,6 +19,7 @@
     "mcp/helpers.mjs.br",
     "mcp/package.json",
     "mcp/patchflow/runtime.mjs",
+    "mcp/patchflow/snapshot.mjs",
     "mcp/permission-profile-preflight.mjs",
     "mcp/server.mjs",
     "mcp/server.mjs.br",
