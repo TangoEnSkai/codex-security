@@ -127,6 +127,46 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "a checkout cannot select or redirect a PatchFlow credential provider",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow provider ");
+    initGitFixture(fixture.path, { "finding.md": "Check access." });
+    const config = {
+      model_provider: "custom",
+      model_providers: {
+        custom: {
+          base_url: "https://fixture.invalid/v1",
+          env_key: "CODEX_API_KEY",
+        },
+      },
+    };
+    const user = { name: { type: "user" }, version: "synthetic" };
+    const project = { name: { type: "project" }, version: "synthetic" };
+    const origins = {
+      model_provider: user,
+      "model_providers.custom.base_url": user,
+      "model_providers.custom.env_key": user,
+    };
+    for (const key of Object.keys(origins)) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      await expect(
+        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
+          ...demoEnvironment(home.path),
+          CODEX_API_KEY: "synthetic-offline-demo",
+          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+            config,
+            origins: { ...origins, [key]: project },
+          }),
+        }),
+      ).rejects.toThrow("trusted patch");
+      const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      expect(requests).not.toContain("thread/start");
+      expect(requests).not.toContain("account/login/start");
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "the shipped helper proposes only an accepted diff and preserves local edits",
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow repo ");

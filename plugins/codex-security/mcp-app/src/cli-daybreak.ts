@@ -16,20 +16,9 @@ export function trustedPatchCatalog(
   config: JsonObject,
   origins: unknown,
 ): boolean {
-  const provider = asRecord(asRecord(config["model_providers"])?.["openai"]);
-  const routes = {
-    "model_providers.openai.model_catalog_url": provider?.["model_catalog_url"],
-    "model_providers.openai.base_url": provider?.["base_url"],
-    openai_base_url: config["openai_base_url"],
-    chatgpt_base_url: config["chatgpt_base_url"],
-  };
-  return Object.entries(routes).every(([key, url]) => {
-    if (
-      url == null ||
-      (key === "chatgpt_base_url" && url === "https://chatgpt.com/backend-api/")
-    )
-      return true;
-    const origin = asRecord(asRecord(origins)?.[key]);
+  const sources = asRecord(origins);
+  function trusted(key: string) {
+    const origin = asRecord(sources?.[key]);
     const source = asRecord(origin?.["name"])?.["type"];
     return (
       typeof origin?.["version"] === "string" &&
@@ -45,7 +34,39 @@ export function trustedPatchCatalog(
         "legacyManagedConfigTomlFromMdm",
       ].includes(source)
     );
-  });
+  }
+
+  // A custom provider can read credentials without an account/login request.
+  // A project can select it or override individual fields of a user definition.
+  const selected = config["model_provider"] ?? "openai";
+  if (typeof selected !== "string") return false;
+  if (selected !== "openai" && !trusted("model_provider")) return false;
+  const prefix = `model_providers.${selected}.`;
+  for (const key of Object.keys(sources ?? {})) {
+    if (key.startsWith(prefix) && !trusted(key)) return false;
+  }
+
+  // Require positive provenance for routes even if the server omits an origin.
+  const providers = asRecord(config["model_providers"]);
+  const active = asRecord(providers?.[selected]);
+  const openai = asRecord(providers?.["openai"]);
+  const routes = {
+    "model_providers.openai.model_catalog_url": openai?.["model_catalog_url"],
+    "model_providers.openai.base_url": openai?.["base_url"],
+    openai_base_url: config["openai_base_url"],
+    chatgpt_base_url: config["chatgpt_base_url"],
+    [prefix + "base_url"]: active?.["base_url"],
+    [prefix + "model_catalog_url"]: active?.["model_catalog_url"],
+    [prefix + "usage_url"]: active?.["usage_url"],
+    [prefix + "env_key"]: active?.["env_key"],
+  };
+  return Object.entries(routes).every(
+    ([key, value]) =>
+      value == null ||
+      (key === "chatgpt_base_url" &&
+        value === "https://chatgpt.com/backend-api/") ||
+      trusted(key),
+  );
 }
 
 async function* listEntries(

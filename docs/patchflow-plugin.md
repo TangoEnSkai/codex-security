@@ -12,6 +12,9 @@ use the [multi-pass CLI](multi-pass.md).
 You need Git, [a supported Node.js version](../README.md#quick-start) and an
 authenticated Codex installation that can launch nested sandboxes. The skill
 runs locally and works without `cs`. A typical run uses nine model turns.
+Configure custom model providers and endpoints in your user settings.
+PatchFlow rejects repository overrides to the selected provider before signing
+in or starting a thread.
 
 ## Build the local marketplace
 

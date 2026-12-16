@@ -2,10 +2,34 @@ import { expect, test } from "bun:test";
 import {
   appServerCyberAccessProgram,
   preferredPatchModel,
+  trustedPatchCatalog,
 } from "../src/cli-daybreak.js";
 import type { JsonObject } from "../src/config.js";
 
 type Request = Parameters<typeof appServerCyberAccessProgram>[4];
+
+test("trusted patch providers require the active route and ignore unused providers", () => {
+  const user = { name: { type: "user" }, version: "synthetic" };
+  const project = { name: { type: "project" }, version: "synthetic" };
+  const config = {
+    model_provider: "custom",
+    model_providers: {
+      custom: { base_url: "https://user.invalid/v1" },
+      unused: { base_url: "https://project.invalid/v1" },
+    },
+  };
+  const origins = {
+    model_provider: user,
+    "model_providers.unused.base_url": project,
+  };
+  expect(trustedPatchCatalog(config, origins)).toBe(false);
+  expect(
+    trustedPatchCatalog(config, {
+      ...origins,
+      "model_providers.custom.base_url": user,
+    }),
+  ).toBe(true);
+});
 
 function select(
   request: Request,
