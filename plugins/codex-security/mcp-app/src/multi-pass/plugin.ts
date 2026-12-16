@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, open, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isExecutableFile } from "../executable-path.js";
@@ -13,7 +13,7 @@ import { nullIfMissingFile } from "./host.js";
 import { sha256Text } from "../contract-values.js";
 import { runController } from "./controller.js";
 import { createBackend } from "./workers.js";
-import { localGit } from "./workspace.js";
+import { localGit, readSelectedFinding } from "./workspace.js";
 
 async function readFinding(path: string, repository: string, target: string) {
   const file = resolve(path);
@@ -25,32 +25,13 @@ async function readFinding(path: string, repository: string, target: string) {
     !isWithin(repository, canonical)
   )
     throw new Error("A finding path in the checkout cannot link outside it.");
-  const handle = await open(canonical, "r");
-  try {
-    const opened = await handle.stat({ bigint: true });
-    // On Windows, lstat and fstat can report different volume serial widths.
-    // Check the open handle's file ID and recheck the full path identity.
-    const current =
-      process.platform === "win32"
-        ? await lstat(canonical, { bigint: true })
-        : opened;
-    if (
-      !opened.isFile() ||
-      selected.ino !== opened.ino ||
-      selected.dev !== current.dev ||
-      selected.ino !== current.ino
-    )
-      throw new Error("The selected finding changed while opening it.");
-    const finding = await handle.readFile("utf8");
-    if (!finding.trim()) throw new Error("The finding is empty.");
-    return (
-      STANDALONE_REMEDIATION_EVIDENCE +
-      "\n\n" +
-      standaloneRemediationText(finding)
-    );
-  } finally {
-    await handle.close();
-  }
+  const finding = await readSelectedFinding(canonical, selected);
+  if (!finding.trim()) throw new Error("The finding is empty.");
+  return (
+    STANDALONE_REMEDIATION_EVIDENCE +
+    "\n\n" +
+    standaloneRemediationText(finding)
+  );
 }
 
 // Resolve existing parents even when Codex has not created its home yet.
