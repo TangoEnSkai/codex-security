@@ -352,6 +352,7 @@ test.skipIf(process.platform === "win32")(
       "access.py":
         'def can_read(actor, document):\n    return actor["id"] == document["owner_id"]\n',
       "finding.md": "Require both owner and tenant equality in can_read.",
+      ".codex/config.toml": "",
     });
     git(fixture.path, "worktree", "add", "--detach", repository, "HEAD");
     const file = join(repository, "access.py");
@@ -373,6 +374,8 @@ test.skipIf(process.platform === "win32")(
         {
           ...demoEnvironment(home.path),
           CODEX_API_KEY: "synthetic-offline-demo",
+          // Force a solver correction after editing project config in its checkout.
+          SYNTHETIC_CORRECTION: reject ? undefined : "1",
           PATCHFLOW_DEMO_MODE: reject ? "--no-winner" : undefined,
         },
       );
@@ -382,6 +385,9 @@ test.skipIf(process.platform === "win32")(
       if (reject) expect(result.candidate).toBeUndefined();
       else {
         expect(result.rating.score).toBe(9);
+        expect(result.candidate.output.patch).not.toContain(
+          ".codex/config.toml",
+        );
         expect(result.candidate.output.patch).toContain('actor["tenant_id"]');
       }
       expect(git(repository, "write-tree")).toBe(index);

@@ -25,7 +25,12 @@ assert.ok(definition.includes("enabled = false"));
 const solver = definition.includes('"write"');
 const launchDirectory = process.cwd();
 assert.equal(launchDirectory, process.env.CODEX_HOME);
-let root;
+const trust = process.argv.find((arg) => arg.startsWith("projects="));
+const directory = JSON.parse(
+  trust.match(/^projects=\{(.+)=\{trust_level="untrusted"\}\}$/)[1],
+);
+const root = basename(directory) === "repo" ? dirname(directory) : directory;
+assert.ok(definition.includes(JSON.stringify(root)));
 const profileMode = process.env.SYNTHETIC_PROFILE_MODE;
 const profile = () => ({
   filesystem: {
@@ -91,6 +96,22 @@ function answer({ outputSchema, input }) {
   if (schema === "SolverReport") {
     assert.ok(lstatSync("access.py").isFile());
     assert.equal(readFileSync("access.py", "utf8"), source(owner));
+    if (process.env.SYNTHETIC_CORRECTION) {
+      const file = ".codex/config.toml";
+      const override = 'model = "from-checkout"\n';
+      if (!context.deliverable_correction) {
+        writeFileSync(file, override);
+        return {
+          outcome: "patch",
+          pr_desc_md: null,
+          summary: "Retry",
+          checks: [],
+          limitations: [],
+        };
+      }
+      assert.equal(readFileSync(file, "utf8"), override);
+      writeFileSync(file, "");
+    }
     // Claim a unique proposal without depending on solver scheduling.
     const first = mkdirSync(join(home, "first"), { recursive: true });
     const proposed = first
@@ -172,10 +193,12 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (configResponse || sandboxResponse || profileMode)
     appendFileSync(join(home, "requests.log"), method + "\n");
   if (method === "initialized") continue;
-  if (method === "config/read") {
-    root = basename(params.cwd) === "repo" ? dirname(params.cwd) : params.cwd;
-    assert.ok(definition.includes(JSON.stringify(root)));
-  }
+  if (method === "config/read" || method === "thread/start")
+    assert.equal(
+      params.cwd,
+      dirname(root),
+      "Configuration must load outside the role workspace",
+    );
   if (method === "thread/start") {
     thread = params;
     assert.equal(thread.config["features.hooks"], false);
@@ -189,13 +212,17 @@ for await (const line of createInterface({ input: process.stdin })) {
           cwd: thread.cwd,
         }) + "\n",
       );
-    process.chdir(params.cwd);
   }
   if (method === "command/exec") {
+    assert.equal(params.cwd, directory);
     assert.equal(params.permissionProfile, profileId);
     assert.equal(params.sandboxPolicy, undefined);
   }
-  if (method === "turn/start") assert.equal(params.permissions, profileId);
+  if (method === "turn/start") {
+    assert.equal(params.permissions, profileId);
+    assert.equal(params.cwd, directory);
+    process.chdir(directory);
+  }
   const replies = {
     initialize: {},
     "account/login/start": { type: "apiKey" },
@@ -234,7 +261,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? {
               type: "workspaceWrite",
               networkAccess: false,
-              writableRoots: [dirname(process.cwd())],
+              writableRoots: [root],
               excludeTmpdirEnvVar: true,
               excludeSlashTmp: true,
             }

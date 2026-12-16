@@ -97,6 +97,9 @@ export function patchTurn(
     const solver = role === "solver";
     const apiKey = env["CODEX_API_KEY"];
     const root = roleWorkspaceRoot(role, directory);
+    // A correction reuses a solver-writable checkout. Resolve configuration
+    // and start the thread in the host-owned parent, outside every role.
+    const configRoot = dirname(root);
     const profile = {
       filesystem: {
         ":minimal": "read",
@@ -154,7 +157,7 @@ export function patchTurn(
       async (client) => {
         const request = client.request.bind(client);
         const { config, origins } = await request("config/read", {
-          cwd: directory,
+          cwd: configRoot,
           includeLayers: true,
         });
         const settings = asRecord(config);
@@ -200,7 +203,7 @@ export function patchTurn(
         // A repository cannot add integrations or request approvals for a repair.
         const servers = Object.keys(asRecord(settings.mcp_servers) ?? {});
         const started = await request("thread/start", {
-          cwd: directory,
+          cwd: configRoot,
           threadSource: solver ? "security_remediation" : "security_validation",
           ephemeral: true,
           approvalPolicy: "never",
@@ -266,6 +269,7 @@ export function patchTurn(
         let answer: string | undefined;
         for await (const event of client.turnEvents({
           threadId,
+          cwd: directory,
           permissions: profileId,
           cyberAccessProgram,
           outputSchema,
