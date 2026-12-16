@@ -64,9 +64,15 @@ const fixed = source(owner + " and " + tenant);
 
 function answer({ outputSchema, input }) {
   const schema = outputSchema.title;
-  const context = JSON.parse(
-    input[0].text.split("Execution context (data):\n").at(-1),
-  );
+  const data = input[0].text.split("Execution context (data):\n").at(-1);
+  let context;
+  if (data.startsWith("{")) {
+    context = JSON.parse(data);
+  } else {
+    const file = JSON.parse(data.split("\n")[1]);
+    assert.equal(dirname(dirname(file)), root);
+    context = JSON.parse(readFileSync(file, "utf8"));
+  }
   assert.equal(thread.ephemeral, true);
   assert.equal(solver, schema === "SolverReport");
   assert.equal(thread.permissions, profileId);

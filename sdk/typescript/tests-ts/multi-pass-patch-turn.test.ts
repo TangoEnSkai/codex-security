@@ -5,6 +5,7 @@ import { parseJudgment } from "../src/multi-pass/workers.js";
 import { readSkillCommandOutput } from "../src/cli.js";
 import { MAX_CODEX_INPUT_CHARACTERS } from "../src/codex-prompt.js";
 import { runPatchTurn, type RunPatchTurn } from "../src/multi-pass/turn.js";
+import { scopedTemporaryDirectory } from "./support/temporary-directories.js";
 
 const judge = {
   role: "judge",
@@ -150,6 +151,7 @@ test("a terminal policy block cancels the role", async () => {
 });
 
 test("large context stays complete until the role exits, even on failure", async () => {
+  await using workspace = await scopedTemporaryDirectory("judge workspace ");
   const context = { finding: "x".repeat(MAX_CODEX_INPUT_CHARACTERS) };
   let path = "";
   await expect(
@@ -163,7 +165,7 @@ test("large context stays complete until the role exits, even on failure", async
         throw new Error("worker failed");
       },
       signal,
-      { ...judge, context },
+      { ...judge, directory: workspace.path, context },
     ),
   ).rejects.toThrow("worker failed");
   await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });

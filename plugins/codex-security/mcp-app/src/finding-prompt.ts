@@ -12,13 +12,17 @@ export async function prepareFindingPrompt(
   finding: string,
   render: (contents: string) => string | Promise<string>,
   fileContents = finding,
+  temporaryRoot?: string,
 ): Promise<AsyncDisposable & { prompt: string }> {
   const prompt = await render(finding);
   if (characterCount(prompt) <= MAX_CODEX_INPUT_CHARACTERS)
     return { prompt, async [Symbol.asyncDispose]() {} };
 
   const directory = await mkdtemp(
-    join(await realpath(tmpdir()), "codex-security-finding-"),
+    join(
+      temporaryRoot ?? (await realpath(tmpdir())),
+      "codex-security-finding-",
+    ),
   );
   const cleanup = async () => {
     // Cleanup must not replace a completed result or the original failure.

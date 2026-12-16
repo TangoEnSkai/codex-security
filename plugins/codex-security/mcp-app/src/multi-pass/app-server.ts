@@ -12,7 +12,7 @@ import {
   trustedPatchCatalog,
 } from "../cli-daybreak.js";
 import { asRecord } from "../record.js";
-import type { RunPatchTurn } from "./turn.js";
+import { roleWorkspaceRoot, type RunPatchTurn } from "./turn.js";
 
 const profileId = "codex_security_patchflow";
 
@@ -46,9 +46,7 @@ export function patchTurn(
   return async ({ directory, signal, role, prompt, outputSchema, onEvent }) => {
     const solver = role === "solver";
     const apiKey = env["CODEX_API_KEY"];
-    // Reviewers need the patch beside their repo. The judge starts at the
-    // role root, where the candidate copies and review inputs live.
-    const root = role === "judge" ? directory : dirname(directory);
+    const root = roleWorkspaceRoot(role, directory);
     const profile = {
       filesystem: {
         ":minimal": "read",
@@ -167,7 +165,7 @@ export function patchTurn(
               roots.length !== 1 ||
               typeof roots[0] !== "string" ||
               !isAbsolute(roots[0]) ||
-              relative(dirname(directory), roots[0]) !== ""))
+              relative(root, roots[0]) !== ""))
         )
           throw new Error(
             "Codex did not select the requested PatchFlow sandbox.",

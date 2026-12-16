@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import type { JsonObject } from "./host.js";
 import { isReviewRefusal } from "../deduplication/refusal.js";
 import { CodexSecurityError } from "../errors.js";
@@ -10,6 +11,11 @@ export interface PatchRole {
   role: "solver" | ReviewerRole | "judge";
   prompt: string;
   outputSchema: JsonObject;
+}
+
+// The judge starts at the role root. Other workers start in its repo subdirectory.
+export function roleWorkspaceRoot(role: PatchRole["role"], directory: string) {
+  return role === "judge" ? directory : dirname(directory);
 }
 
 export type RunPatchTurn = (
@@ -52,7 +58,12 @@ export async function runPatchTurn(
   // The host can mount a role workspace without mounting local prompt files.
   const prepared = inlinePrompt
     ? undefined
-    : await prepareFindingPrompt(data, render);
+    : await prepareFindingPrompt(
+        data,
+        render,
+        data,
+        roleWorkspaceRoot(role, directory),
+      );
   try {
     const message = await run({
       directory,

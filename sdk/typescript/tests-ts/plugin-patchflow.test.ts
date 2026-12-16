@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { MAX_CODEX_INPUT_CHARACTERS } from "../src/codex-prompt.js";
 import { git, initGitFixture } from "./git-fixture.js";
 import { scopedTemporaryDirectory } from "./support/temporary-directories.js";
 
@@ -228,6 +229,12 @@ test.skipIf(process.platform === "win32")(
     const index = git(repository, "write-tree");
     await writeFile(file, "# worktree edit\n");
     for (const reject of [false, true]) {
+      // Exercise file-backed evidence in every role as well as inline input.
+      if (reject)
+        await writeFile(
+          join(repository, "finding.md"),
+          "x".repeat(MAX_CODEX_INPUT_CHARACTERS),
+        );
       await using home = await scopedTemporaryDirectory("patchflow state ");
       const { stdout } = await generatePatchProposal(
         repository,
