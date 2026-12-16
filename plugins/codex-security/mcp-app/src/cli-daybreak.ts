@@ -10,6 +10,31 @@ export type AppServerRequest = (
   params: JsonObject,
 ) => Promise<JsonObject>;
 
+export const MODEL_FILE_SETTINGS = [
+  "model_instructions_file",
+  "model_catalog_json",
+  "experimental_compact_prompt_file",
+] as const;
+
+export function trustedPatchOrigin(value: unknown) {
+  const origin = asRecord(value);
+  const source = asRecord(origin?.["name"])?.["type"];
+  return (
+    typeof origin?.["version"] === "string" &&
+    typeof source === "string" &&
+    [
+      "sessionFlags",
+      "user",
+      "system",
+      "mdm",
+      "enterpriseManaged",
+      "packagedDefaults",
+      "legacyManagedConfigTomlFromFile",
+      "legacyManagedConfigTomlFromMdm",
+    ].includes(source)
+  );
+}
+
 // Both patch model selection and Daybreak fallback can request an authenticated
 // catalog. Check the effective route, even when a project disables Daybreak.
 export function trustedPatchCatalog(
@@ -17,24 +42,7 @@ export function trustedPatchCatalog(
   origins: unknown,
 ): boolean {
   const sources = asRecord(origins);
-  function trusted(key: string) {
-    const origin = asRecord(sources?.[key]);
-    const source = asRecord(origin?.["name"])?.["type"];
-    return (
-      typeof origin?.["version"] === "string" &&
-      typeof source === "string" &&
-      [
-        "sessionFlags",
-        "user",
-        "system",
-        "mdm",
-        "enterpriseManaged",
-        "packagedDefaults",
-        "legacyManagedConfigTomlFromFile",
-        "legacyManagedConfigTomlFromMdm",
-      ].includes(source)
-    );
-  }
+  const trusted = (key: string) => trustedPatchOrigin(sources?.[key]);
 
   // A custom provider can read credentials without an account/login request.
   // A project can select it or override individual fields of a user definition.

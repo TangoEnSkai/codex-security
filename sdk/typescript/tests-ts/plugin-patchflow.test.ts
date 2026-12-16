@@ -128,6 +128,40 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "PatchFlow only accepts model files from trusted settings before login",
+  async () => {
+    await using fixture = await scopedTemporaryDirectory("patchflow files ");
+    initGitFixture(fixture.path, { "finding.md": "Check access." });
+    const project = { name: { type: "project" }, version: "synthetic" };
+    const user = { name: { type: "user" }, version: "synthetic" };
+    for (const [key, origin] of [
+      ["model_instructions_file", project],
+      ["model_instructions_file", user],
+      ["experimental_compact_prompt_file", project],
+      ["model_catalog_json", undefined],
+    ] as const) {
+      await using home = await scopedTemporaryDirectory("patchflow state ");
+      const trusted = origin === user;
+      await expect(
+        generatePatchProposal(fixture.path, join(fixture.path, "finding.md"), {
+          ...demoEnvironment(home.path),
+          CODEX_API_KEY: "synthetic-offline-demo",
+          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+            config: { [key]: join(home.path, "private") },
+            origins: { [key]: origin },
+          }),
+          // Stop the trusted control at the sandbox check before any turn.
+          SYNTHETIC_PROFILE_MODE: "fallback",
+        }),
+      ).rejects.toThrow(trusted ? "requested PatchFlow sandbox" : key);
+      const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      expect(requests.includes("account/login/start")).toBe(trusted);
+      expect(requests.includes("thread/start")).toBe(trusted);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "provider authentication stays in Codex home when a thread enters the role checkout",
   async () => {
     await using repo = await scopedTemporaryDirectory("patchflow auth source ");

@@ -16,7 +16,9 @@ import {
 } from "../deep-scan/permission-profile-preflight.js";
 import {
   appServerCyberAccessProgram,
+  MODEL_FILE_SETTINGS,
   trustedPatchCatalog,
+  trustedPatchOrigin,
 } from "../cli-daybreak.js";
 import { isWithin } from "../trusted-executable.js";
 import { asRecord } from "../record.js";
@@ -154,6 +156,12 @@ export function patchTurn(
           throw new Error(
             "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
           );
+        // Codex reads these files on the host before the role sandbox applies.
+        const sources = asRecord(origins);
+        for (const key of MODEL_FILE_SETTINGS) {
+          if (settings[key] != null && !trustedPatchOrigin(sources?.[key]))
+            throw new Error(`PatchFlow requires a trusted source for ${key}.`);
+        }
         const auth = await providerAuth(settings, home, repository, root);
         const shell = asRecord(settings.shell_environment_policy);
         const configured = asRecord(

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { inspect } from "node:util";
 import type { CyberAccessProgram } from "@openai/codex-sdk";
 import { parse, stringify, TomlError } from "smol-toml";
+import { MODEL_FILE_SETTINGS } from "./cli-daybreak.js";
 import { ConfigurationError, errorMessage } from "./errors.js";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -61,12 +62,7 @@ export const DAYBREAK_FEATURES = [
   "api_key_model_discovery",
 ] as const;
 
-export const MODEL_FILE_SETTINGS = [
-  "model_instructions_file",
-  "model_catalog_json",
-  "experimental_compact_prompt_file",
-] as const;
-
+export { MODEL_FILE_SETTINGS };
 export { PREFERRED_PATCH_MODEL } from "./cli-daybreak.js";
 
 export const DEFAULT_CODEX_CONFIG: Readonly<JsonObject> = Object.freeze({
