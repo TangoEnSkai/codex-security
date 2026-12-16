@@ -146,6 +146,9 @@ export function patchTurn(
       "shell_snapshot",
       "--config",
       "project_root_markers=[]",
+      // Codex loads project documents before the role sandbox can restrict links.
+      "--config",
+      "project_doc_max_bytes=0",
       "--config",
       `projects={${JSON.stringify(project)}={trust_level="untrusted"}}`,
       "--config",
@@ -201,6 +204,7 @@ export function patchTurn(
         );
         if (
           settings.default_permissions !== profileId ||
+          settings.project_doc_max_bytes !== 0 ||
           !configured ||
           !isDeepStrictEqual(comparableProfile(configured), profile) ||
           shell?.inherit !== "core" ||

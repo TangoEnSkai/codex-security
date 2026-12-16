@@ -39,6 +39,7 @@ const profile = () => ({
 });
 for (const flag of [
   `default_permissions="${profileId}"`,
+  "project_doc_max_bytes=0",
   'shell_environment_policy.inherit="core"',
   "shell_environment_policy.ignore_default_excludes=false",
   "allow_login_shell=false",
@@ -200,6 +201,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       config: {
         model: "fixture",
         default_permissions: profileId,
+        project_doc_max_bytes: 0,
         permissions: { [profileId]: profile() },
         shell_environment_policy: {
           inherit: "core",

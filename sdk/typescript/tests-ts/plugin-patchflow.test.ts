@@ -315,6 +315,11 @@ test.skipIf(process.platform === "win32")(
       { SYNTHETIC_PROFILE_MODE: "fallback" },
       {
         SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+          config: { project_doc_max_bytes: 1024 },
+        }),
+      },
+      {
+        SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
           config: {
             shell_environment_policy: {
               inherit: "all",
@@ -343,6 +348,10 @@ test.skipIf(process.platform === "win32")(
         }),
       ).rejects.toThrow("PatchFlow sandbox");
       const requests = await readFile(join(home.path, "requests.log"), "utf8");
+      if (response.SYNTHETIC_CONFIG_RESPONSE) {
+        expect(requests).not.toContain("account/login/start");
+        expect(requests).not.toContain("thread/start");
+      }
       expect(requests).not.toContain("command/exec");
       expect(requests).not.toContain("turn/start");
     }
