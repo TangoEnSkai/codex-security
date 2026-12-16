@@ -23,11 +23,11 @@ assert.ok(definition?.includes('":minimal" = "read"'));
 assert.ok(!definition.includes('":root"'));
 assert.ok(definition.includes("enabled = false"));
 const solver = definition.includes('"write"');
-const root =
-  basename(process.cwd()) === "repo" ? dirname(process.cwd()) : process.cwd();
-assert.ok(definition.includes(JSON.stringify(root)));
+const launchDirectory = process.cwd();
+assert.equal(launchDirectory, process.env.CODEX_HOME);
+let root;
 const profileMode = process.env.SYNTHETIC_PROFILE_MODE;
-const profile = {
+const profile = () => ({
   filesystem: {
     ":minimal": "read",
     [fileURLToPath(import.meta.url)]: { ".": "read" },
@@ -36,7 +36,7 @@ const profile = {
     ...(profileMode === "widened" && { ":root": "read" }),
   },
   network: { enabled: false },
-};
+});
 for (const flag of [
   `default_permissions="${profileId}"`,
   'shell_environment_policy.inherit="core"',
@@ -168,7 +168,23 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (configResponse || sandboxResponse || profileMode)
     appendFileSync(join(home, "requests.log"), method + "\n");
   if (method === "initialized") continue;
-  if (method === "thread/start") thread = params;
+  if (method === "config/read") {
+    root = basename(params.cwd) === "repo" ? dirname(params.cwd) : params.cwd;
+    assert.ok(definition.includes(JSON.stringify(root)));
+  }
+  if (method === "thread/start") {
+    thread = params;
+    if (configResponse?.config?.model_providers?.custom?.auth)
+      appendFileSync(
+        join(home, "provider.jsonl"),
+        JSON.stringify({
+          launchDirectory,
+          config: thread.config,
+          cwd: thread.cwd,
+        }) + "\n",
+      );
+    process.chdir(params.cwd);
+  }
   if (method === "command/exec") {
     assert.equal(params.permissionProfile, profileId);
     assert.equal(params.sandboxPolicy, undefined);
@@ -183,7 +199,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       config: {
         model: "fixture",
         default_permissions: profileId,
-        permissions: { [profileId]: profile },
+        permissions: { [profileId]: profile() },
         shell_environment_policy: {
           inherit: "core",
           ignore_default_excludes: false,

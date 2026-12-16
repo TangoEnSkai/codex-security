@@ -1,6 +1,13 @@
 import { realpath } from "node:fs/promises";
 import nodeModule from "node:module";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { profileConfigOverrides } from "../../../scripts/codex_profile.mjs";
 import {
@@ -11,6 +18,7 @@ import {
   appServerCyberAccessProgram,
   trustedPatchCatalog,
 } from "../cli-daybreak.js";
+import { isWithin } from "../trusted-executable.js";
 import { asRecord } from "../record.js";
 import { roleWorkspaceRoot, type RunPatchTurn } from "./turn.js";
 
@@ -38,10 +46,46 @@ async function sandboxExecutable(codexPath: string) {
   );
 }
 
+// A provider command runs on the host. Keep its working directory and
+// path tied to the user's configuration when the thread switches checkout.
+async function providerAuth(
+  settings: Record<string, unknown>,
+  home: string,
+  repository: string,
+  workspace: string,
+) {
+  const id = String(settings.model_provider ?? "openai");
+  const provider = asRecord(asRecord(settings.model_providers)?.[id]);
+  const auth = asRecord(provider?.auth);
+  if (!auth) return {};
+  if (
+    id.includes(".") ||
+    typeof auth.command !== "string" ||
+    (auth.cwd != null && typeof auth.cwd !== "string")
+  )
+    throw new Error("Cannot pin the PatchFlow provider command.");
+  async function trusted(path: string) {
+    const absolute = await realpath(path);
+    if (isWithin(repository, absolute) || isWithin(workspace, absolute))
+      throw new Error("Provider authentication must run outside the checkout.");
+    return absolute;
+  }
+  const cwd = await trusted(resolve(home, auth.cwd ?? "."));
+  const prefix = "model_providers." + id + ".auth.";
+  return {
+    [prefix + "cwd"]: cwd,
+    ...(/[\\/]/u.test(auth.command) && {
+      [prefix + "command"]: await trusted(resolve(cwd, auth.command)),
+    }),
+  };
+}
+
 /** The installed plugin uses the caller's Codex executable and native profile. */
 export function patchTurn(
   codexPath: string,
   env: Record<string, string>,
+  home: string,
+  repository: string,
 ): RunPatchTurn {
   return async ({ directory, signal, role, prompt, outputSchema, onEvent }) => {
     const solver = role === "solver";
@@ -90,7 +134,8 @@ export function patchTurn(
       {
         context: "patchflow",
         codexPath,
-        cwd: directory,
+        // Startup itself may request provider credentials before config/read.
+        cwd: home,
         env,
         signal,
         configOverrides: [],
@@ -109,6 +154,7 @@ export function patchTurn(
           throw new Error(
             "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
           );
+        const auth = await providerAuth(settings, home, repository, root);
         const shell = asRecord(settings.shell_environment_policy);
         const configured = asRecord(
           asRecord(settings.permissions)?.[profileId],
@@ -130,17 +176,19 @@ export function patchTurn(
         // A repository cannot add integrations or request approvals for a repair.
         const servers = Object.keys(asRecord(settings.mcp_servers) ?? {});
         const started = await request("thread/start", {
+          cwd: directory,
           threadSource: solver ? "security_remediation" : "security_validation",
           ephemeral: true,
           approvalPolicy: "never",
           permissions: profileId,
-          ...(servers.length && {
-            config: {
+          config: {
+            ...auth,
+            ...(servers.length && {
               mcp_servers: Object.fromEntries(
                 servers.map((name) => [name, { enabled: false }]),
               ),
-            },
-          }),
+            }),
+          },
         });
         const thread = asRecord(started.thread);
         const threadId = thread?.id;

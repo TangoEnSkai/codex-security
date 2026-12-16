@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isExecutableFile } from "../executable-path.js";
@@ -130,7 +130,8 @@ export async function generatePatchProposal(
       "Codex home and temporary workspaces must be outside the source checkout.",
     );
   const env = definedEnvironment(codex.environment);
-  if (env["CODEX_HOME"]) env["CODEX_HOME"] = home;
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  env["CODEX_HOME"] = home;
   const root = await mkdtemp(join(temporary, "patchflow-"));
   try {
     const workspace = {
@@ -139,7 +140,7 @@ export async function generatePatchProposal(
       commit,
       privateGitObjects: true,
     };
-    const run = patchTurn(codex.executable, env);
+    const run = patchTurn(codex.executable, env, home, protectedRoot);
     const outcome = await runController(
       {
         checkpoint: {},

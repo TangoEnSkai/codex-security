@@ -59,6 +59,7 @@ export function trustedPatchCatalog(
     [prefix + "model_catalog_url"]: active?.["model_catalog_url"],
     [prefix + "usage_url"]: active?.["usage_url"],
     [prefix + "env_key"]: active?.["env_key"],
+    [prefix + "auth.command"]: asRecord(active?.["auth"])?.["command"],
   };
   return Object.entries(routes).every(
     ([key, value]) =>

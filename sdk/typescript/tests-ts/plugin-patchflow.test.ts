@@ -128,6 +128,60 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "provider authentication stays in Codex home when a thread enters the role checkout",
+  async () => {
+    await using repo = await scopedTemporaryDirectory("patchflow auth source ");
+    initGitFixture(repo.path, {
+      "finding.md": "Check access.",
+      helper: "untrusted",
+      "tools/helper": "untrusted",
+    });
+    const user = { name: { type: "user" }, version: "synthetic" };
+    for (const cwd of [undefined, "tools"]) {
+      await using state = await scopedTemporaryDirectory(
+        "patchflow auth state ",
+      );
+      const home = join(state.path, ".codex");
+      const expected = join(home, cwd ?? ".");
+      await mkdir(expected, { recursive: true });
+      await writeFile(join(expected, "helper"), "trusted", { mode: 0o700 });
+      const config = {
+        model_provider: "custom",
+        model_providers: { custom: { auth: { command: "./helper", cwd } } },
+      };
+      await expect(
+        generatePatchProposal(repo.path, join(repo.path, "finding.md"), {
+          ...demoEnvironment(state.path),
+          SYNTHETIC_CONFIG_RESPONSE: JSON.stringify({
+            config,
+            origins: {
+              model_provider: user,
+              "model_providers.custom.auth.command": user,
+              "model_providers.custom.auth.cwd": user,
+            },
+          }),
+          SYNTHETIC_SANDBOX_RESPONSE: JSON.stringify({ networkAccess: true }),
+        }),
+      ).rejects.toThrow("requested PatchFlow sandbox");
+      const launches = (
+        await readFile(join(state.path, "provider.jsonl"), "utf8")
+      )
+        .trim()
+        .split("\n");
+      for (const line of launches) {
+        const launch = JSON.parse(line);
+        expect(launch.launchDirectory).toBe(home);
+        expect(launch.cwd).not.toBe(home);
+        expect(launch.config["model_providers.custom.auth.cwd"]).toBe(expected);
+        expect(launch.config["model_providers.custom.auth.command"]).toBe(
+          join(expected, "helper"),
+        );
+      }
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "a checkout cannot select or redirect a PatchFlow credential provider",
   async () => {
     await using fixture = await scopedTemporaryDirectory("patchflow provider ");
