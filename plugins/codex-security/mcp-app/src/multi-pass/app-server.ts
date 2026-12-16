@@ -82,35 +82,9 @@ async function providerAuth(
   };
 }
 
-// Hooks execute in the host app server, outside the role's permission profile.
-// config/read reports origins per command, including a separate Windows override.
-function trustedHooks(
-  hooks: unknown,
-  origins: Record<string, unknown> | undefined,
-) {
-  if (hooks == null) return true;
-  const events = asRecord(hooks);
-  if (!events) return false;
-  for (const [event, groups] of Object.entries(events)) {
-    if (!Array.isArray(groups)) return false;
-    for (const [i, group] of groups.entries()) {
-      const commands = asRecord(group)?.hooks;
-      if (!Array.isArray(commands)) return false;
-      for (const [j, entry] of commands.entries()) {
-        const hook = asRecord(entry);
-        const key = `hooks.${event}.${i}.hooks.${j}.command`;
-        if (
-          hook?.type !== "command" ||
-          !trustedPatchOrigin(origins?.[key]) ||
-          (hook.commandWindows != null &&
-            !trustedPatchOrigin(origins?.[key + "_windows"]))
-        )
-          return false;
-      }
-    }
-  }
-  return true;
-}
+// A host callback can run a checkout-relative command even when the
+// configuration comes from the user. Disable it at startup and thread start.
+const disabledCallbacks = { "features.hooks": false, notify: [] };
 
 /** The installed plugin uses the caller's Codex executable and native profile. */
 export function patchTurn(
@@ -160,6 +134,7 @@ export function patchTurn(
       "--config",
       "shell_environment_policy.experimental_use_profile=false",
       ...profileConfigOverrides({
+        ...disabledCallbacks,
         default_permissions: profileId,
         [`permissions.${profileId}`]: profile,
       }).flatMap((setting) => ["--config", setting]),
@@ -189,22 +164,15 @@ export function patchTurn(
           throw new Error(
             "Codex could not verify a trusted patch catalog route. Remove repository endpoint overrides and retry.",
           );
+        if (
+          asRecord(settings.features)?.hooks !== false ||
+          !isDeepStrictEqual(settings.notify, [])
+        )
+          throw new Error(
+            "Codex did not disable hooks and notifications for PatchFlow.",
+          );
         // Codex reads these files on the host before the role sandbox applies.
         const sources = asRecord(origins);
-        if (!trustedHooks(settings.hooks, sources))
-          throw new Error("PatchFlow requires a trusted source for hooks.");
-        // Notifications run on the host. Codex reports a source for each
-        // argument, including the command itself at notify.0.
-        const notify = settings.notify ?? [];
-        if (
-          !Array.isArray(notify) ||
-          !notify.every(
-            (arg, i) =>
-              typeof arg === "string" &&
-              trustedPatchOrigin(sources?.[`notify.${i}`]),
-          )
-        )
-          throw new Error("PatchFlow requires a trusted source for notify.");
         for (const key of MODEL_FILE_SETTINGS) {
           if (settings[key] != null && !trustedPatchOrigin(sources?.[key]))
             throw new Error(`PatchFlow requires a trusted source for ${key}.`);
@@ -239,8 +207,7 @@ export function patchTurn(
           permissions: profileId,
           config: {
             ...auth,
-            // Pin the checked command even if the project changes at startup.
-            notify,
+            ...disabledCallbacks,
             ...(servers.length && {
               mcp_servers: Object.fromEntries(
                 servers.map((name) => [name, { enabled: false }]),

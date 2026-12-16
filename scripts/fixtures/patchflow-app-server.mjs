@@ -40,6 +40,8 @@ const profile = () => ({
 for (const flag of [
   `default_permissions="${profileId}"`,
   "project_doc_max_bytes=0",
+  "features.hooks=false",
+  "notify=[]",
   'shell_environment_policy.inherit="core"',
   "shell_environment_policy.ignore_default_excludes=false",
   "allow_login_shell=false",
@@ -176,10 +178,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (method === "thread/start") {
     thread = params;
-    assert.deepEqual(
-      thread.config.notify,
-      configResponse?.config?.notify ?? [],
-    );
+    assert.equal(thread.config["features.hooks"], false);
+    assert.deepEqual(thread.config.notify, []);
     if (configResponse?.config?.model_providers?.custom?.auth)
       appendFileSync(
         join(home, "provider.jsonl"),
@@ -206,6 +206,8 @@ for await (const line of createInterface({ input: process.stdin })) {
         model: "fixture",
         default_permissions: profileId,
         project_doc_max_bytes: 0,
+        features: { hooks: false },
+        notify: [],
         permissions: { [profileId]: profile() },
         shell_environment_policy: {
           inherit: "core",

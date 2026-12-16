@@ -15,10 +15,10 @@ Live runs also need an authenticated Codex with nested sandboxes and use
 about nine model turns. Configure providers in user settings. PatchFlow
 rejects repository overrides before login.
 
-Each role has a separate workspace. Commands inherit only core environment
-variables and run offline. The `codex_security_patchflow` profile limits reads
-to the workspace, executables and runtime files. PatchFlow stops if Codex
-cannot enforce it.
+Each role runs in a separate workspace with hooks and notifications disabled.
+Commands run offline and inherit only core environment variables.
+PatchFlow stops if Codex cannot limit reads to the workspace, executables
+and runtime files with the `codex_security_patchflow` profile.
 
 Build the local marketplace from the repository root.
 
