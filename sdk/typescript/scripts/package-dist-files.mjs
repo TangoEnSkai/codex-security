@@ -211,6 +211,7 @@ const distModules = [
   "multi-pass/controller",
   "multi-pass/patch",
   "multi-pass/prompts",
+  "multi-pass/snapshot",
   "multi-pass/turn",
   "multi-pass/workers",
   "multi-pass/workspace",
