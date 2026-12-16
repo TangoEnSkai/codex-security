@@ -36,11 +36,8 @@ checkout filters. If a later patch touches an earlier fix, the CLI rechecks
 it on the final tree with `verify-fix`. An inconclusive or failed check
 leaves the edits for review and stops publication.
 
-Use your own executor with
-[`cs patch --host`](../sdk/typescript/docs/hosted-remediation.md#hosted-multi-pass-patching).
+## Related workflows
 
-See [patch options](../sdk/typescript/docs/cli.md#choose-a-patch-mode) to
-change the candidate count or round limit.
-
-To review a diff against committed `HEAD` without applying it, use the
-[PatchFlow skill](patchflow-plugin.md) in Codex.
+- [Set candidate and round limits](../sdk/typescript/docs/cli.md#choose-a-patch-mode)
+- [Run with your own executor](../sdk/typescript/docs/hosted-remediation.md#hosted-multi-pass-patching)
+- [Review a diff against committed `HEAD` without applying it](patchflow-plugin.md)

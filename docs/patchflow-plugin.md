@@ -1,30 +1,26 @@
 # Propose a patch with PatchFlow
 
 Ask Codex to `Use $codex-security:patchflow on /path/to/repo for /path/to/finding.md`.
-The skill compares two patches against the parent repository’s committed `HEAD`.
-It copies local submodule contents for context and leaves your working tree and index unchanged.
 
-Each patch gets three independent reviews. A judge selects the best patch scoring
-at least 7/10. The skill returns the diff for review or reports that neither
-patch qualified. For multiple rounds, resumable checkpoints and patch application,
-use the [multi-pass CLI](multi-pass.md).
+PatchFlow compares two patches against committed `HEAD`, using local
+submodules for context. Three reviewers assess each patch. A judge returns
+the best diff scoring at least **7/10**, or reports that neither qualified.
+Your checkout and index stay unchanged. Use the [multi-pass CLI](multi-pass.md)
+to run more rounds, resume or apply a patch.
 
-You need Git, [a supported Node.js version](../README.md#quick-start) and an
-authenticated Codex installation that can launch nested sandboxes. The skill
-runs locally and works without `cs`. A typical run uses nine model turns.
-Configure custom model providers and endpoints in your user settings.
-PatchFlow rejects repository overrides to the selected provider before signing
-in or starting a thread.
-PatchFlow runs repository commands without network access and limits shell
-environment inheritance to Codex's core variables. Each role gets a separate
-workspace with local Git objects for the selected commit. The
-`codex_security_patchflow` permission profile limits file access to that
-workspace, the executables and Codex's minimal runtime files. PatchFlow stops
-if the installed sandbox cannot enforce this profile.
+## Run locally
 
-## Build the local marketplace
+Install Git and a [supported Node.js version](../README.md#quick-start).
+Live runs also need an authenticated Codex with nested sandboxes and use
+about nine model turns. Configure providers in user settings. PatchFlow
+rejects repository overrides before login.
 
-With pnpm installed, run these commands from the repository root.
+Each role has a separate workspace. Commands inherit only core environment
+variables and run offline. The `codex_security_patchflow` profile limits reads
+to the workspace, executables and runtime files. PatchFlow stops if Codex
+cannot enforce it.
+
+Build the local marketplace from the repository root.
 
 ```sh
 pnpm --dir sdk/typescript install --frozen-lockfile
@@ -32,11 +28,30 @@ pnpm --dir plugins/codex-security/mcp-app install --frozen-lockfile
 pnpm --dir sdk/typescript run build:plugin:patchflow
 ```
 
-The [marketplace script](../sdk/typescript/scripts/build-patchflow-plugin.mjs) puts the normal plugin build under `.internal/patchflow` with a local marketplace manifest.
+For the [offline demo](#try-it-offline), skip installation. For live runs,
+use a test profile because this build shares the standard plugin’s name.
+
+```sh
+codex plugin marketplace add ./.internal/patchflow
+codex plugin add codex-security@patchflow-preview
+```
+
+You can also run the [helper](../plugins/codex-security/mcp-app/src/multi-pass/plugin.ts)
+directly with a trusted `PATH` or `CODEX_CLI_PATH` and temporary space outside
+the checkout.
+
+```sh
+node .internal/patchflow/plugins/codex-security/skills/patchflow/generate.mjs /path/to/repo /path/to/finding.md
+```
+
+Progress goes to stderr. Read JSON on stdout. For `accepted`, inspect
+`commit`, `candidate.output.patch`, `candidate.report`, `rating` and
+`justification`. A `failed` result has no patch. Execution errors exit nonzero.
 
 ## Try it offline
 
-This POSIX demo uses a disposable repository and a [synthetic app-server](../scripts/fixtures/patchflow-app-server.mjs). It exercises the bundled helper, app-server protocol, Git workspaces, reviews, judge evidence checks and scoring without model calls. Use a temporary directory outside Git checkouts with trusted owner permissions.
+This POSIX demo uses a [synthetic app server](../scripts/fixtures/patchflow-app-server.mjs)
+without model calls. Use a private temporary directory outside Git checkouts.
 
 ```sh
 demo=$(mktemp -d)
@@ -52,27 +67,5 @@ test ! -e "$demo/rejected.patch"
 git -C "$demo/repo" status --porcelain
 ```
 
-Each run checks for nine distinct processes. The accepted run writes a new patch with score 9. The rejected run reports `winner: null` and writes nothing. The demo removes its own state after each run.
-
-## Use the plugin with Codex
-
-With a compatible Codex installation and account, add this local marketplace in a test profile. This build uses the same plugin name as the standard installation.
-
-```sh
-codex plugin marketplace add ./.internal/patchflow
-codex plugin add codex-security@patchflow-preview
-```
-
-In that profile, ask Codex to `Use $codex-security:patchflow on /path/to/repo for /path/to/finding.md`. To run the same helper directly with live workers, use the following command.
-
-```sh
-node .internal/patchflow/plugins/codex-security/skills/patchflow/generate.mjs /path/to/repo /path/to/finding.md
-```
-
-The [helper](../plugins/codex-security/mcp-app/src/multi-pass/plugin.ts)
-uses Codex from a trusted `PATH` or `CODEX_CLI_PATH`. It needs temporary space
-outside the checkout and discards its workspaces on exit.
-
-Progress goes to stderr and the JSON result goes to stdout. For `accepted`,
-inspect `commit`, `candidate.output.patch`, `candidate.report`, `rating` and
-`justification`. A `failed` result has no patch. Execution errors exit nonzero.
+The first run writes a patch scoring 9/10. The second returns `winner: null`
+and writes nothing. Both check for nine distinct processes.
