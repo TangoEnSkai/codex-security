@@ -82,6 +82,36 @@ async function providerAuth(
   };
 }
 
+// Hooks execute in the host app server, outside the role's permission profile.
+// config/read reports origins per command, including a separate Windows override.
+function trustedHooks(
+  hooks: unknown,
+  origins: Record<string, unknown> | undefined,
+) {
+  if (hooks == null) return true;
+  const events = asRecord(hooks);
+  if (!events) return false;
+  for (const [event, groups] of Object.entries(events)) {
+    if (!Array.isArray(groups)) return false;
+    for (const [i, group] of groups.entries()) {
+      const commands = asRecord(group)?.hooks;
+      if (!Array.isArray(commands)) return false;
+      for (const [j, entry] of commands.entries()) {
+        const hook = asRecord(entry);
+        const key = `hooks.${event}.${i}.hooks.${j}.command`;
+        if (
+          hook?.type !== "command" ||
+          !trustedPatchOrigin(origins?.[key]) ||
+          (hook.commandWindows != null &&
+            !trustedPatchOrigin(origins?.[key + "_windows"]))
+        )
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** The installed plugin uses the caller's Codex executable and native profile. */
 export function patchTurn(
   codexPath: string,
@@ -158,6 +188,8 @@ export function patchTurn(
           );
         // Codex reads these files on the host before the role sandbox applies.
         const sources = asRecord(origins);
+        if (!trustedHooks(settings.hooks, sources))
+          throw new Error("PatchFlow requires a trusted source for hooks.");
         for (const key of MODEL_FILE_SETTINGS) {
           if (settings[key] != null && !trustedPatchOrigin(sources?.[key]))
             throw new Error(`PatchFlow requires a trusted source for ${key}.`);
