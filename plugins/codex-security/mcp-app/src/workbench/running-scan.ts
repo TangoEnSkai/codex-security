@@ -117,6 +117,7 @@ type RunningScan = ScanWorkspace & {
   scanId: string;
   scanDir: string;
   handoffStatus: "pending" | "delivered";
+  includeDependencies?: boolean;
   model?: string | null;
   reasoningEffort?: string | null;
   cli?: {
@@ -166,12 +167,12 @@ export function insertRunningScan(db: DatabaseSync, args: RunningScan) {
         target_snapshot_digest,target_device,target_inode,source_scopes_json,scope,mode,
         diff_target_kind,diff_base_revision,diff_head_revision,diff_content_digest,scan_dir,model,reasoning_effort,
         target_summary,user_context,deep_scan_owner_thread_id,status,phase,handoff_status,started_at,created_at,updated_at,
-        launch_surface,launch_package_version,launch_plugin_version,launch_kind)
+        launch_surface,launch_package_version,launch_plugin_version,launch_kind,include_dependencies)
       VALUES ($scanId,$workspaceId,$target,$generation,$path,$revision,
         $snapshot,$device,$inode,$scopes,$scope,$mode,
         $diff,$base,$head,$digest,$scanDir,$model,$effort,
         $summary,$context,$owner,'running',$phase,$handoff,$now,$now,$now,
-        $surface,$version,$plugin,$kind)`,
+        $surface,$version,$plugin,$kind,$includeDependencies)`,
   ).run({
     ...scanValues(args),
     scanId,
@@ -187,6 +188,7 @@ export function insertRunningScan(db: DatabaseSync, args: RunningScan) {
     effort: args.reasoningEffort ?? null,
     owner: mode === "deep" ? (args.threadId ?? null) : null,
     handoff: args.handoffStatus,
+    includeDependencies: args.includeDependencies ? 1 : 0,
     surface: cli ? cli.surface : "plugin",
     version: cli?.packageVersion ?? null,
     plugin: loadedPluginVersion(),

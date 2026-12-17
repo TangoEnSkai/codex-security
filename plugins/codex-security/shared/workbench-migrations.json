@@ -620,5 +620,12 @@
     "statements": [
       "ALTER TABLE finding_remediation_attempts ADD COLUMN replay_paths_json TEXT;"
     ]
+  },
+  {
+    "version": 86,
+    "name": "remember native dependency review opt-in",
+    "statements": [
+      "ALTER TABLE scans ADD COLUMN include_dependencies INTEGER NOT NULL DEFAULT 0 CHECK (include_dependencies IN (0, 1));"
+    ]
   }
 ]

@@ -205,6 +205,7 @@ const distModules = [
   "models",
   "multiscan",
   "mock-scan",
+  "native-dependency-review",
   "operation-telemetry",
   "owner-evidence",
   "patch-publication",
